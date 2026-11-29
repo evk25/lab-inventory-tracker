@@ -92,7 +92,7 @@ export function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    const t = setTimeout(() => setToast(null), 6000);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -209,6 +209,52 @@ export function App() {
     []
   );
 
+  const handleUnconsume = useCallback(
+    (itemId: string, projectId: string, quantity: number, source: string) => {
+      const current = dataRef.current;
+      if (!current || quantity <= 0) return;
+      const item = current.items.find((i) => i.id === itemId);
+      const proj = current.projects.find((p) => p.id === projectId);
+      if (!item || !proj) return;
+
+      const optimisticEntry: JournalEntry = {
+        id: Date.now(),
+        item_id: itemId,
+        item_name: item.name,
+        action: "RESTORED",
+        source,
+        from_location: "Consumed / Destroyed",
+        to_location: `Project: ${proj.name}`,
+        quantity,
+        created_at: new Date().toISOString().replace("T", " ").slice(0, 19),
+      };
+
+      setData((prev) => {
+        if (!prev) return prev;
+        const existing =
+          prev.allocations.find((a) => a.item_id === itemId && a.project_id === projectId)
+            ?.quantity ?? 0;
+        const filtered = prev.allocations.filter(
+          (a) => !(a.item_id === itemId && a.project_id === projectId)
+        );
+        return {
+          ...prev,
+          allocations: [...filtered, { item_id: itemId, project_id: projectId, quantity: existing + quantity }],
+          journal: prev.journal.length > 0 ? [optimisticEntry, ...prev.journal] : prev.journal,
+        };
+      });
+
+      setToast({ message: `Restored ${quantity} × "${item.name}" to ${proj.name}` });
+
+      fetch(`/api/items/${itemId}/unconsume`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project_id: projectId, quantity, source }),
+      }).catch((err) => console.error("Unconsume sync error:", err));
+    },
+    []
+  );
+
   const handleConsume = useCallback(
     (itemId: string, projectId: string, quantity: number, source: string) => {
       const current = dataRef.current;
@@ -268,7 +314,10 @@ export function App() {
         };
       });
 
-      setToast({ message: `Removed ${consumeQty} × "${item.name}" from inventory (${proj.name})` });
+      setToast({
+        message: `Removed ${consumeQty} × "${item.name}" from inventory (${proj.name})`,
+        undo: () => handleUnconsume(itemId, projectId, consumeQty, source),
+      });
 
       fetch(`/api/items/${itemId}/consume`, {
         method: "POST",
@@ -276,7 +325,7 @@ export function App() {
         body: JSON.stringify({ project_id: projectId, quantity: consumeQty, source }),
       }).catch((err) => console.error("Consume sync error:", err));
     },
-    []
+    [handleUnconsume]
   );
 
   const handleUpdateProject = async (

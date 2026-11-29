@@ -21,6 +21,7 @@ import type {
 } from "../types";
 import { TagFilterBar } from "./TagFilterBar";
 import labLogoUrl from "../assets/lab-logo.svg";
+import touchwizClickUrl from "../assets/touchwiz-click.wav";
 
 const ShelfPhotoModal = lazy(() =>
   import("./ShelfPhotoModal").then((m) => ({ default: m.ShelfPhotoModal }))
@@ -45,6 +46,83 @@ interface BucketRect {
 const BY_PROJECT_SPARE_ID = "__spare_inventory__";
 const BY_PROJECT_CONSUMED_ID = "__consumed__";
 const KIOSK_RENDER_CHUNK = 20;
+
+let sharedAudioCtx: AudioContext | null = null;
+let rawSfxBytesPromise: Promise<ArrayBuffer | null> | null = null;
+let decodedSfxBuffer: AudioBuffer | null = null;
+let decodingSfx = false;
+
+function preloadTouchWizBytes(): Promise<ArrayBuffer | null> {
+  if (!rawSfxBytesPromise) {
+    rawSfxBytesPromise = fetch(touchwizClickUrl)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
+  }
+  return rawSfxBytesPromise;
+}
+
+function getOrCreateAudioCtx(): AudioContext | null {
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx) {
+    sharedAudioCtx = new AudioCtx();
+  }
+  return sharedAudioCtx;
+}
+
+function ensureTouchWizDecoded(): void {
+  if (decodedSfxBuffer || decodingSfx) return;
+  const ctx = getOrCreateAudioCtx();
+  if (!ctx) return;
+  decodingSfx = true;
+  preloadTouchWizBytes()
+    .then((buf) => {
+      if (!buf) {
+        decodingSfx = false;
+        return;
+      }
+      return ctx.decodeAudioData(buf.slice(0)).then((decoded) => {
+        decodedSfxBuffer = decoded;
+        decodingSfx = false;
+      });
+    })
+    .catch(() => {
+      decodingSfx = false;
+    });
+}
+
+function fireBufferSource(ctx: AudioContext, buf: AudioBuffer): void {
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.connect(ctx.destination);
+  src.start(0);
+}
+
+function playTouchWizSfx(): void {
+  try {
+    const ctx = getOrCreateAudioCtx();
+    if (ctx && decodedSfxBuffer) {
+      const buf = decodedSfxBuffer;
+      if (ctx.state === "suspended") {
+        ctx
+          .resume()
+          .then(() => fireBufferSource(ctx, buf))
+          .catch(() => {});
+      } else {
+        fireBufferSource(ctx, buf);
+      }
+      return;
+    }
+    // Kick off decode for subsequent taps, and use a fresh Audio instance as first-tap fallback
+    ensureTouchWizDecoded();
+    const fallback = new Audio(touchwizClickUrl);
+    fallback.play().catch(() => {});
+  } catch {
+    // Ignore audio errors if blocked or unsupported
+  }
+}
 
 interface KioskResultRowProps {
   item: Item;
@@ -225,8 +303,20 @@ const KioskProjectCard = memo(function KioskProjectCard({
       onClick={() => onProjectClick(proj)}
     >
       <div className="bucket-header">
-        <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+        <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
           <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{proj.name}</span>
+          {hasSelectedItem && (
+            <span
+              style={{
+                color: proj.color,
+                fontSize: 15,
+                fontWeight: 700,
+                flexShrink: 0,
+              }}
+            >
+              Select
+            </span>
+          )}
           {proj.is_incomplete && (
             <span
               className="badge badge-project"
@@ -236,18 +326,6 @@ const KioskProjectCard = memo(function KioskProjectCard({
             </span>
           )}
         </span>
-        {hasSelectedItem && (
-          <span
-            style={{
-              color: proj.color,
-              fontSize: 15,
-              fontWeight: 700,
-              flexShrink: 0,
-            }}
-          >
-            Select
-          </span>
-        )}
       </div>
     </div>
   );
@@ -287,10 +365,11 @@ export function PartTransferWorkspace({
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
-  const [tagMatchMode, setTagMatchMode] = useState<"all" | "any">("all");
+  const [tagMatchMode, setTagMatchMode] = useState<"all" | "any">("any");
   const [freqOnly, setFreqOnly] = useState(false);
-  const [stockFilter, setStockFilter] = useState<"all" | "in_stock" | "out" | "by_project">("all");
-  const isByProjectMode = isKiosk && stockFilter === "by_project";
+  const [stockFilter, setStockFilter] = useState<"all" | "in_stock" | "out">("all");
+  const [returnMode, setReturnMode] = useState(false);
+  const isByProjectMode = isKiosk && returnMode;
   const [visibleCount, setVisibleCount] = useState<number>(KIOSK_RENDER_CHUNK);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [selectedQty, setSelectedQty] = useState<number>(1);
@@ -641,7 +720,7 @@ export function PartTransferWorkspace({
     if (resultsScrollRef.current) {
       resultsScrollRef.current.scrollTop = 0;
     }
-  }, [isKiosk, deferredQuery, selectedTags, tagMatchMode, freqOnly, stockFilter, checkInProjId]);
+  }, [isKiosk, deferredQuery, selectedTags, tagMatchMode, freqOnly, stockFilter, returnMode, checkInProjId]);
 
   const handleResultsScroll = useCallback(
     (e: React.UIEvent<HTMLDivElement>) => {
@@ -665,6 +744,7 @@ export function PartTransferWorkspace({
 
   // Instant 2-paint color swap (no CSS @keyframes — avoids software-WebRender CPU jank on Tab 4)
   const triggerBucketFlash = useCallback((projectId: string) => {
+    playTouchWizSfx();
     if (flashTimerRef.current !== null) {
       window.clearTimeout(flashTimerRef.current);
     }
@@ -676,12 +756,36 @@ export function PartTransferWorkspace({
   }, []);
 
   useEffect(() => {
+    if (!isKiosk) return;
+    preloadTouchWizBytes();
+    const unlockAudio = () => {
+      try {
+        const ctx = getOrCreateAudioCtx();
+        if (ctx && ctx.state === "suspended") {
+          ctx.resume().catch(() => {});
+        }
+        ensureTouchWizDecoded();
+        if (ctx && ctx.state === "running" && decodedSfxBuffer) {
+          window.removeEventListener("touchstart", unlockAudio);
+          window.removeEventListener("touchend", unlockAudio);
+          window.removeEventListener("click", unlockAudio);
+        }
+      } catch {
+        // Ignore
+      }
+    };
+    window.addEventListener("touchstart", unlockAudio, { passive: true });
+    window.addEventListener("touchend", unlockAudio, { passive: true });
+    window.addEventListener("click", unlockAudio, { passive: true });
     return () => {
+      window.removeEventListener("touchstart", unlockAudio);
+      window.removeEventListener("touchend", unlockAudio);
+      window.removeEventListener("click", unlockAudio);
       if (flashTimerRef.current !== null) {
         window.clearTimeout(flashTimerRef.current);
       }
     };
-  }, []);
+  }, [isKiosk]);
 
   const handleSelectItemTap = useCallback(
     (item: Item) => {
@@ -826,7 +930,6 @@ export function PartTransferWorkspace({
         const state = touchDragRef.current;
         if (!state || state.active || state.itemId !== item.id) return;
         activateTouchDrag(state.startX, state.startY);
-        navigator.vibrate?.(15);
       }, 220);
     },
     [activateTouchDrag, clearLongPressTimer, getAvailableQty]
@@ -1084,38 +1187,38 @@ export function PartTransferWorkspace({
                 )}
               </div>
               <div className="kiosk-stock-wrap">
-                {isKiosk && (
-                  <span
-                    style={{
-                      color: "#000000",
-                      fontSize: 13,
-                      fontWeight: 700,
-                      whiteSpace: "nowrap",
-                      flexShrink: 0,
+                {isKiosk ? (
+                  <button
+                    type="button"
+                    className="kiosk-return-mode-btn"
+                    onClick={() => {
+                      setReturnMode((v) => {
+                        const next = !v;
+                        if (next) setShowNewProj(false);
+                        return next;
+                      });
+                      setSelectedItemId(null);
+                      setSelectedQty(1);
                     }}
                   >
-                    Show items by:
-                  </span>
+                    {returnMode ? "Lab Inventory" : "View Project / Return Items"}
+                  </button>
+                ) : (
+                  <select
+                    className="input"
+                    style={{ width: "auto", minWidth: 130 }}
+                    value={stockFilter}
+                    onChange={(e) => {
+                      setStockFilter(e.target.value as "all" | "in_stock" | "out");
+                      setSelectedItemId(null);
+                      setSelectedQty(1);
+                    }}
+                  >
+                    <option value="all">All Stock</option>
+                    <option value="in_stock">In Stock (&gt;0)</option>
+                    <option value="out">Out of Stock (0)</option>
+                  </select>
                 )}
-                <select
-                  className={`input ${isKiosk ? "kiosk-stock-select" : ""}`}
-                  style={{ width: "auto", minWidth: 130 }}
-                  value={stockFilter}
-                  onChange={(e) => {
-                    const next = e.target.value as "all" | "in_stock" | "out" | "by_project";
-                    setStockFilter(next);
-                    setSelectedItemId(null);
-                    setSelectedQty(1);
-                    if (next === "by_project") {
-                      setShowNewProj(false);
-                    }
-                  }}
-                >
-                  <option value="all">All Stock</option>
-                  <option value="in_stock">In Stock (&gt;0)</option>
-                  <option value="out">Out of Stock (0)</option>
-                  {isKiosk && <option value="by_project">Projects</option>}
-                </select>
               </div>
             </div>
 
@@ -1183,25 +1286,21 @@ export function PartTransferWorkspace({
                           (sum, it) => sum + (activeProjectAllocMap.get(it.id) ?? 0),
                           0
                         );
-                        return `(${filteredItems.length} unique ${
-                          filteredItems.length === 1 ? "item" : "items"
-                        }, ${totalUnits} total ${totalUnits === 1 ? "item" : "items"})`;
+                        return `(${filteredItems.length} unique, ${totalUnits} total)`;
                       })()}
                     </span>
                   </div>
                 ) : (
-                  <span>
+                  <span style={{ whiteSpace: "nowrap" }}>
                     {isKiosk
                       ? (() => {
                           const totalUnits = filteredItems.reduce((sum, it) => sum + it.quantity, 0);
-                          return `${freqOnly ? "★ Freq. " : ""}Results (${filteredItems.length} unique ${
-                            filteredItems.length === 1 ? "item" : "items"
-                          }, ${totalUnits} total ${totalUnits === 1 ? "item" : "items"})`;
+                          return `${freqOnly ? "★ Freq. " : ""}Results (${filteredItems.length} unique, ${totalUnits} total)`;
                         })()
                       : `${freqOnly ? "★ Freq. " : ""}Spare Inventory (${filteredItems.length})`}
                   </span>
                 )}
-                {selectedTags.length > 0 && (
+                {(selectedTags.length > 0 || (isKiosk && !isByProjectMode)) && (
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
                     {selectedTags.length >= 2 && (
                       <button
@@ -1214,9 +1313,27 @@ export function PartTransferWorkspace({
                         Match: {tagMatchMode === "all" ? "All" : "Any"}
                       </button>
                     )}
-                    <span style={{ fontSize: 12, fontWeight: 600, color: "var(--primary)", whiteSpace: "nowrap" }}>
-                      {selectedTags.length} {selectedTags.length === 1 ? "tag" : "tags"} active
-                    </span>
+                    {selectedTags.length > 0 && (
+                      <span style={{ fontSize: 12, fontWeight: 600, color: "var(--primary)", whiteSpace: "nowrap" }}>
+                        {selectedTags.length} {selectedTags.length === 1 ? "tag" : "tags"} active
+                      </span>
+                    )}
+                    {isKiosk && !isByProjectMode && (
+                      <select
+                        aria-label="Filter by stock status"
+                        className="kiosk-header-stock-select"
+                        value={stockFilter}
+                        onChange={(e) => {
+                          setStockFilter(e.target.value as "all" | "in_stock" | "out");
+                          setSelectedItemId(null);
+                          setSelectedQty(1);
+                        }}
+                      >
+                        <option value="all">All Stock</option>
+                        <option value="in_stock">In Stock (&gt;0)</option>
+                        <option value="out">Out of Stock (0)</option>
+                      </select>
+                    )}
                   </div>
                 )}
               </div>
@@ -1375,13 +1492,29 @@ export function PartTransferWorkspace({
                 className="pane-header"
                 style={isKiosk ? { padding: "0 10px 0 12px", minHeight: 38 } : undefined}
               >
-                <span>
-                  {isKiosk
-                    ? isByProjectMode
-                      ? "Move Project Items To"
-                      : "Available Projects"
-                    : "Projects"}
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                  <span style={{ whiteSpace: "nowrap" }}>
+                    {isKiosk && isByProjectMode ? "Move Project Items To" : "Projects"}
+                  </span>
+                  {isKiosk && hasSelectedItem && (
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        padding: "3px 9px",
+                        borderRadius: 999,
+                        background: "var(--danger)",
+                        color: "#ffffff",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        lineHeight: 1.2,
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      Select item destination
+                    </span>
+                  )}
+                </div>
                 {isKiosk ? (
                   !isByProjectMode && (
                     <button
@@ -1487,19 +1620,21 @@ export function PartTransferWorkspace({
                                 onClick={() => handleByProjectActionClick(action.id)}
                               >
                                 <div className="bucket-header">
-                                  <span>{action.label}</span>
-                                  {hasSelectedItem && (
-                                    <span
-                                      style={{
-                                        color: action.color,
-                                        fontSize: 15,
-                                        fontWeight: 700,
-                                        flexShrink: 0,
-                                      }}
-                                    >
-                                      Select
-                                    </span>
-                                  )}
+                                  <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                                    <span>{action.label}</span>
+                                    {hasSelectedItem && (
+                                      <span
+                                        style={{
+                                          color: action.color,
+                                          fontSize: 15,
+                                          fontWeight: 700,
+                                          flexShrink: 0,
+                                        }}
+                                      >
+                                        Select
+                                      </span>
+                                    )}
+                                  </span>
                                 </div>
                               </div>
                             );

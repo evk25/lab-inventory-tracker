@@ -296,13 +296,33 @@ select {
   display: block;
 }
 
-.kiosk-stock-select {
-  background: var(--primary);
-  border-color: var(--primary);
+.kiosk-return-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 16px;
   border-radius: 999px;
-  padding: 8px 14px;
+  border: 1px solid var(--primary);
+  background: var(--primary);
   color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
   font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.kiosk-header-stock-select {
+  flex: 0 0 auto;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
   cursor: pointer;
 }
 
@@ -320,7 +340,7 @@ select {
   cursor: pointer;
 }
 
-.kiosk-stock-select option,
+.kiosk-header-stock-select option,
 .kiosk-header-project-select option {
   background: var(--surface);
   color: var(--text);

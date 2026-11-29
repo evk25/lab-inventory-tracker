@@ -607,6 +607,48 @@ def consume_item(item_id: str, payload: ConsumePayload):
     }
 
 
+@app.post("/api/items/{item_id}/unconsume")
+def unconsume_item(item_id: str, payload: ConsumePayload):
+    if payload.quantity <= 0:
+        raise HTTPException(status_code=400, detail="quantity must be > 0")
+    conn = get_conn()
+    item = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+    proj = conn.execute("SELECT * FROM project_buckets WHERE id = ?", (payload.project_id,)).fetchone()
+    if not item or not proj:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Item or project not found")
+
+    alloc = conn.execute(
+        "SELECT quantity FROM project_allocations WHERE item_id = ? AND project_id = ?",
+        (item_id, payload.project_id),
+    ).fetchone()
+    new_alloc = (alloc["quantity"] if alloc else 0) + payload.quantity
+    with conn:
+        if alloc:
+            conn.execute(
+                "UPDATE project_allocations SET quantity = ? WHERE item_id = ? AND project_id = ?",
+                (new_alloc, item_id, payload.project_id),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO project_allocations (item_id, project_id, quantity) VALUES (?, ?, ?)",
+                (item_id, payload.project_id, new_alloc),
+            )
+        conn.execute(
+            """INSERT INTO journal (item_id, item_name, action, source, from_location, to_location, quantity)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (item_id, item["name"], "RESTORED", payload.source, "Consumed / Destroyed", f"Project: {proj['name']}", payload.quantity),
+        )
+    latest_journal = dict(conn.execute("SELECT * FROM journal ORDER BY id DESC LIMIT 1").fetchone())
+    conn.close()
+    return {
+        "item_id": item_id,
+        "project_id": payload.project_id,
+        "remaining_alloc": new_alloc,
+        "journal_entry": latest_journal,
+    }
+
+
 @app.delete("/api/projects/{project_id}")
 def delete_project(project_id: str, mode: str = "return", source: str = "Wiki (not connected)"):
     if mode not in ("return", "consume"):

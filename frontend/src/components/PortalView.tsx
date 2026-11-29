@@ -85,7 +85,7 @@ export function PortalView({
   const [tab, setTab] = useState<"quick_move" | "catalog" | "freq" | "running_low" | "visual" | "projects" | "journal">("catalog");
   const [query, setQuery] = useState("");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
-  const [tagMatchMode, setTagMatchMode] = useState<"all" | "any">("all");
+  const [tagMatchMode, setTagMatchMode] = useState<"all" | "any">("any");
   const [freqOnly, setFreqOnly] = useState(false);
   const [pinPickerId, setPinPickerId] = useState("");
   const [journalQuery, setJournalQuery] = useState("");
