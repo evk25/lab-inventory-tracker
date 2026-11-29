@@ -281,6 +281,36 @@ select {
   display: block;
 }
 
+.kiosk-stock-select {
+  background: var(--primary);
+  border-color: var(--primary);
+  border-radius: 999px;
+  padding: 8px 14px;
+  color: #ffffff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.kiosk-header-project-select {
+  flex: 0 1 auto;
+  max-width: 240px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.kiosk-stock-select option,
+.kiosk-header-project-select option {
+  background: var(--surface);
+  color: var(--text);
+}
+
 .pill-row {
   display: flex;
   gap: 6px;
