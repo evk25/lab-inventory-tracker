@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { BootstrapData, Item, ProjectBucket } from "../types";
+import { FullscreenButton } from "./FullscreenButton";
 import { PartTransferWorkspace } from "./PartTransferWorkspace";
 import { ShelfPhotoModal } from "./ShelfPhotoModal";
 
@@ -236,7 +237,8 @@ export function PortalView({
           <span>Lab Wiki Control Panel</span>
           <span className="badge">{wikiSource}</span>
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <FullscreenButton className="btn btn-sm" />
           <button className="btn btn-sm" onClick={() => setShowAddModal(true)}>
             + Add Item
           </button>

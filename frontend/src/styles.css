@@ -31,6 +31,12 @@ body,
   -webkit-tap-highlight-color: transparent;
 }
 
+html:fullscreen,
+html:-webkit-full-screen {
+  background: var(--bg);
+  overflow: auto;
+}
+
 button,
 input,
 select {
