@@ -38,7 +38,7 @@ export function KioskView({
           className={`kiosk-nav-btn ${kioskTab === "checkin" ? "active" : ""}`}
           onClick={() => setKioskTab("checkin")}
         >
-          View Project Items
+          Modify Project Items
         </button>
       </div>
 

@@ -8,6 +8,7 @@ from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
@@ -30,6 +31,7 @@ FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
 
 app = FastAPI(title="Lab Inventory Tracker API", version="0.2.0")
 
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -232,7 +234,7 @@ def update_frequency(item_id: str, payload: UpdateFrequencyPayload):
 
 
 @app.get("/api/bootstrap")
-def bootstrap():
+def bootstrap(view: str = Query(default="full")):
     conn = get_conn()
     items = [serialize_item(r) for r in conn.execute("SELECT * FROM items ORDER BY name").fetchall()]
     allocations = [
@@ -245,7 +247,12 @@ def bootstrap():
     storage_units = [dict(r) for r in conn.execute("SELECT * FROM storage_units ORDER BY name").fetchall()]
     shelves = [dict(r) for r in conn.execute("SELECT * FROM shelves ORDER BY label").fetchall()]
     bin_tags = [dict(r) for r in conn.execute("SELECT * FROM bin_tags ORDER BY label").fetchall()]
-    journal = [dict(r) for r in conn.execute("SELECT * FROM journal ORDER BY id DESC LIMIT 300").fetchall()]
+    # Kiosk does not display the Movement Journal; omitting it cuts payload nearly in half.
+    journal = (
+        []
+        if view == "kiosk"
+        else [dict(r) for r in conn.execute("SELECT * FROM journal ORDER BY id DESC LIMIT 300").fetchall()]
+    )
     frequency = [
         serialize_frequency(r)
         for r in conn.execute(
@@ -769,14 +776,25 @@ def root_redirect():
     return RedirectResponse(url="/portal/")
 
 
+class ImmutableStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope):
+        resp = await super().get_response(path, scope)
+        if resp.status_code == 200:
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return resp
+
+
 if FRONTEND_DIST.exists():
     assets_dir = FRONTEND_DIST / "assets"
     if assets_dir.exists():
-        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+        app.mount("/assets", ImmutableStaticFiles(directory=str(assets_dir)), name="assets")
 
     @app.get("/kiosk")
     @app.get("/kiosk/")
     @app.get("/portal")
     @app.get("/portal/")
     def serve_spa():
-        return FileResponse(str(FRONTEND_DIST / "index.html"))
+        return FileResponse(
+            str(FRONTEND_DIST / "index.html"),
+            headers={"Cache-Control": "no-cache"},
+        )

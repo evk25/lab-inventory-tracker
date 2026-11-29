@@ -171,7 +171,6 @@ select {
   font-weight: 700;
   letter-spacing: 0.01em;
   cursor: pointer;
-  transition: background 120ms ease;
 }
 
 .kiosk-nav-btn:last-child {
@@ -329,6 +328,9 @@ select {
 .pane-scroll {
   flex: 1;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  contain: layout style paint;
   padding: 10px;
   display: flex;
   flex-direction: column;
@@ -345,9 +347,44 @@ select {
   border-radius: var(--radius);
   background: var(--surface);
   cursor: grab;
+  contain: layout style;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+}
+
+.item-card.kiosk-result-row {
+  min-height: 54px;
+  padding: 0;
+  gap: 0;
+  align-items: stretch;
+  overflow: hidden;
+  flex-shrink: 0;
+  touch-action: pan-y;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
+}
+
+.kiosk-result-row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px 10px 12px;
+}
+
+.kiosk-result-title {
+  font-size: 16px;
+  margin-bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.item-card.is-dragging {
+  opacity: 0.45;
 }
 
 .item-card.selected {
@@ -421,7 +458,6 @@ select {
   font-size: 16px;
   font-weight: 700;
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
 }
 
 .kiosk-row-drawer-btn:hover {
@@ -485,11 +521,10 @@ select {
   padding: 10px 14px;
   border-radius: 8px;
   border: 2px solid var(--primary);
-  background: rgba(239, 246, 255, 0.92);
+  background: rgba(239, 246, 255, 0.94);
   color: #0f172a;
   font-size: 14px;
   font-weight: 700;
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.22);
   will-change: transform;
 }
 
@@ -533,6 +568,8 @@ select {
 }
 
 .bucket-card.kiosk-bucket-card {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -540,61 +577,27 @@ select {
   padding: 16px 14px;
   border: 2px solid transparent;
   border-radius: var(--radius);
-  background: var(--bucket-bg, var(--surface-alt));
   color: #0f172a;
   cursor: pointer;
-}
-
-.bucket-card.kiosk-bucket-card.ready-target {
-  border-color: var(--bucket-color, var(--primary));
+  flex-shrink: 0;
+  contain: layout style paint;
+  transition: none;
 }
 
 .bucket-card.kiosk-bucket-card .bucket-header {
   font-size: 20px;
 }
 
-.bucket-card.kiosk-bucket-card:hover {
-  filter: brightness(0.95);
-}
-
 .bucket-card.kiosk-bucket-card.drop-active {
-  background: var(--bucket-flash-bg, var(--primary-soft));
+  border-color: var(--primary) !important;
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
   color: #0f172a;
-}
-
-@keyframes kiosk-bucket-flash {
-  0% {
-    background: var(--bucket-flash-bg, var(--primary-soft));
-  }
-  100% {
-    background: var(--bucket-bg, var(--surface-alt));
-  }
-}
-
-.bucket-card.kiosk-bucket-card.just-updated {
-  animation: kiosk-bucket-flash 0.55s ease-out;
 }
 
 .bucket-card.drop-active {
   border-color: var(--primary);
   background: var(--primary-soft);
-}
-
-@keyframes bucket-flash {
-  0% {
-    background: #bbf7d0;
-    border-color: var(--success);
-    box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.35);
-  }
-  100% {
-    background: var(--surface-alt);
-    border-color: var(--border);
-    box-shadow: none;
-  }
-}
-
-.bucket-card.just-updated {
-  animation: bucket-flash 0.55s ease-out;
 }
 
 .bucket-card.home-drop {
@@ -953,6 +956,21 @@ th {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* Software-WebRender flat mode for Kiosk (Galaxy Tab 4 / Adreno 305): zero blur shadows or transitions */
+.kiosk-shell .platform-popover {
+  box-shadow: none;
+  border: 2px solid #94a3b8;
+}
+
+.kiosk-shell .bin-overlay.highlight {
+  box-shadow: none;
+  border-width: 3px;
+}
+
+.kiosk-shell * {
+  transition: none !important;
 }
 
 .platform-popover-head {

@@ -1,7 +1,36 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import type { BootstrapData, JournalEntry } from "./types";
 import { KioskView } from "./components/KioskView";
-import { PortalView } from "./components/PortalView";
+
+const PortalView = lazy(() =>
+  import("./components/PortalView").then((m) => ({ default: m.PortalView }))
+);
+
+const KIOSK_CACHE_KEY = "lab_inventory_kiosk_cache_v1";
+
+function readKioskCache(): BootstrapData | null {
+  try {
+    const raw = window.localStorage.getItem(KIOSK_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as BootstrapData;
+    if (parsed && Array.isArray(parsed.items) && Array.isArray(parsed.projects)) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage access or parse errors on stripped browsers
+  }
+  return null;
+}
+
+function writeKioskCache(payload: BootstrapData): void {
+  try {
+    // Omit journal in kiosk cache to keep localStorage fast and tiny
+    const compact: BootstrapData = { ...payload, journal: [] };
+    window.localStorage.setItem(KIOSK_CACHE_KEY, JSON.stringify(compact));
+  } catch {
+    // Ignore quota / private-mode storage errors
+  }
+}
 
 function detectMode(): "kiosk" | "portal" {
   return window.location.pathname.startsWith("/kiosk") ? "kiosk" : "portal";
@@ -16,7 +45,11 @@ function getWikiSource(): string {
 export function App() {
   const [mode, setMode] = useState<"kiosk" | "portal">(detectMode);
   const [wikiSource] = useState<string>(getWikiSource);
-  const [data, setData] = useState<BootstrapData | null>(null);
+  const [data, setData] = useState<BootstrapData | null>(() =>
+    detectMode() === "kiosk" ? readKioskCache() : null
+  );
+  const dataRef = useRef<BootstrapData | null>(data);
+  dataRef.current = data;
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<{
     message: string;
@@ -30,14 +63,30 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    fetch("/api/bootstrap")
+    const endpoint = mode === "kiosk" ? "/api/bootstrap?view=kiosk" : "/api/bootstrap";
+    let cancelled = false;
+    fetch(endpoint)
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
       })
-      .then((payload: BootstrapData) => setData(payload))
-      .catch((err) => setError(String(err)));
-  }, []);
+      .then((payload: BootstrapData) => {
+        if (cancelled) return;
+        setData(payload);
+        setError(null);
+        if (mode === "kiosk") {
+          window.setTimeout(() => writeKioskCache(payload), 0);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled && !dataRef.current) {
+          setError(String(err));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
 
   useEffect(() => {
     if (!toast) return;
@@ -45,168 +94,188 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const switchMode = (next: "kiosk" | "portal") => {
+  const handleNotify = useCallback((message: string) => {
+    setToast({ message });
+  }, []);
+
+  const switchMode = useCallback((next: "kiosk" | "portal") => {
     const nextPath = next === "kiosk" ? "/kiosk/" : "/portal/";
     window.history.pushState({}, "", nextPath);
     setMode(next);
-  };
+  }, []);
 
-  const handleAllocate = (itemId: string, projectId: string, delta: number, source: string) => {
-    if (!data || delta === 0) return;
-    const item = data.items.find((i) => i.id === itemId);
-    const proj = data.projects.find((p) => p.id === projectId);
-    if (!item || !proj) return;
+  const handleAllocate = useCallback(
+    (itemId: string, projectId: string, delta: number, source: string) => {
+      const current = dataRef.current;
+      if (!current || delta === 0) return;
+      const item = current.items.find((i) => i.id === itemId);
+      const proj = current.projects.find((p) => p.id === projectId);
+      if (!item || !proj) return;
 
-    const existingAlloc = data.allocations.find(
-      (a) => a.item_id === itemId && a.project_id === projectId
-    )?.quantity ?? 0;
+      const existingAlloc =
+        current.allocations.find(
+          (a) => a.item_id === itemId && a.project_id === projectId
+        )?.quantity ?? 0;
 
-    const actualDelta =
-      delta > 0 ? Math.min(delta, item.quantity) : -Math.min(Math.abs(delta), existingAlloc);
-    if (actualDelta === 0) {
-      setToast({
-        message: delta > 0 ? "Item Out of Stock" : `None left in ${proj.name}`,
+      const actualDelta =
+        delta > 0 ? Math.min(delta, item.quantity) : -Math.min(Math.abs(delta), existingAlloc);
+      if (actualDelta === 0) {
+        setToast({
+          message: delta > 0 ? "Item Out of Stock" : `None left in ${proj.name}`,
+        });
+        return;
+      }
+
+      const newStock = item.quantity - actualDelta;
+      const newAlloc = existingAlloc + actualDelta;
+      const action = actualDelta > 0 ? "CHECK_OUT" : "CHECK_IN";
+      const moveQty = Math.abs(actualDelta);
+
+      const optimisticEntry: JournalEntry = {
+        id: Date.now(),
+        item_id: itemId,
+        item_name: item.name,
+        action,
+        source,
+        from_location:
+          actualDelta > 0
+            ? `Home Bin (${item.home_location_label || "Unassigned"})`
+            : `Project: ${proj.name}`,
+        to_location:
+          actualDelta > 0
+            ? `Project: ${proj.name}`
+            : `Home Bin (${item.home_location_label || "Unassigned"})`,
+        quantity: moveQty,
+        created_at: new Date().toISOString().replace("T", " ").slice(0, 19),
+      };
+
+      setData((prev) => {
+        if (!prev) return prev;
+        const filteredAllocs = prev.allocations.filter(
+          (a) => !(a.item_id === itemId && a.project_id === projectId)
+        );
+        const nextAllocs =
+          newAlloc > 0
+            ? [...filteredAllocs, { item_id: itemId, project_id: projectId, quantity: newAlloc }]
+            : filteredAllocs;
+        let nextFrequency = prev.frequency;
+        if (actualDelta > 0) {
+          const nowStr = new Date().toISOString().replace("T", " ").slice(0, 19);
+          const existingFreq = prev.frequency.find((f) => f.item_id === itemId);
+          const updatedFreq = existingFreq
+            ? {
+                ...existingFreq,
+                checkout_count: existingFreq.checkout_count + 1,
+                units_moved: existingFreq.units_moved + moveQty,
+                last_used_at: nowStr,
+              }
+            : {
+                item_id: itemId,
+                checkout_count: 1,
+                units_moved: moveQty,
+                is_pinned: false,
+                last_used_at: nowStr,
+              };
+          nextFrequency = [
+            ...prev.frequency.filter((f) => f.item_id !== itemId),
+            updatedFreq,
+          ];
+        }
+        return {
+          ...prev,
+          items: prev.items.map((i) => (i.id === itemId ? { ...i, quantity: newStock } : i)),
+          allocations: nextAllocs,
+          journal: prev.journal.length > 0 ? [optimisticEntry, ...prev.journal] : prev.journal,
+          frequency: nextFrequency,
+        };
       });
-      return;
-    }
 
-    const newStock = item.quantity - actualDelta;
-    const newAlloc = existingAlloc + actualDelta;
-    const action = actualDelta > 0 ? "CHECK_OUT" : "CHECK_IN";
-    const moveQty = Math.abs(actualDelta);
+      setToast({
+        message:
+          actualDelta > 0
+            ? `Moved ${moveQty} × "${item.name}" to ${proj.name}`
+            : `Returned ${moveQty} × "${item.name}" to Home Bin`,
+        undo: () => handleAllocate(itemId, projectId, -actualDelta, source),
+      });
 
-    const optimisticEntry: JournalEntry = {
-      id: Date.now(),
-      item_id: itemId,
-      item_name: item.name,
-      action,
-      source,
-      from_location: actualDelta > 0 ? `Home Bin (${item.home_location_label || "Unassigned"})` : `Project: ${proj.name}`,
-      to_location: actualDelta > 0 ? `Project: ${proj.name}` : `Home Bin (${item.home_location_label || "Unassigned"})`,
-      quantity: moveQty,
-      created_at: new Date().toISOString().replace("T", " ").slice(0, 19),
-    };
+      fetch(`/api/items/${itemId}/allocate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project_id: projectId, delta: actualDelta, source }),
+      }).catch((err) => console.error("Allocate sync error:", err));
+    },
+    []
+  );
 
-    setData((prev) => {
-      if (!prev) return prev;
-      const filteredAllocs = prev.allocations.filter(
-        (a) => !(a.item_id === itemId && a.project_id === projectId)
-      );
-      const nextAllocs =
-        newAlloc > 0
-          ? [...filteredAllocs, { item_id: itemId, project_id: projectId, quantity: newAlloc }]
-          : filteredAllocs;
-      let nextFrequency = prev.frequency;
-      if (actualDelta > 0) {
+  const handleConsume = useCallback(
+    (itemId: string, projectId: string, quantity: number, source: string) => {
+      const current = dataRef.current;
+      if (!current || quantity <= 0) return;
+      const item = current.items.find((i) => i.id === itemId);
+      const proj = current.projects.find((p) => p.id === projectId);
+      const existingAlloc =
+        current.allocations.find((a) => a.item_id === itemId && a.project_id === projectId)
+          ?.quantity ?? 0;
+      if (!item || !proj || existingAlloc <= 0) return;
+
+      const consumeQty = Math.min(quantity, existingAlloc);
+      const newAlloc = existingAlloc - consumeQty;
+
+      const optimisticEntry: JournalEntry = {
+        id: Date.now(),
+        item_id: itemId,
+        item_name: item.name,
+        action: "CONSUMED",
+        source,
+        from_location: `Project: ${proj.name}`,
+        to_location: "Consumed / Destroyed",
+        quantity: consumeQty,
+        created_at: new Date().toISOString().replace("T", " ").slice(0, 19),
+      };
+
+      setData((prev) => {
+        if (!prev) return prev;
+        const filtered = prev.allocations.filter(
+          (a) => !(a.item_id === itemId && a.project_id === projectId)
+        );
+        const nextAllocs =
+          newAlloc > 0
+            ? [...filtered, { item_id: itemId, project_id: projectId, quantity: newAlloc }]
+            : filtered;
         const nowStr = new Date().toISOString().replace("T", " ").slice(0, 19);
         const existingFreq = prev.frequency.find((f) => f.item_id === itemId);
         const updatedFreq = existingFreq
           ? {
               ...existingFreq,
               checkout_count: existingFreq.checkout_count + 1,
-              units_moved: existingFreq.units_moved + moveQty,
+              units_moved: existingFreq.units_moved + consumeQty,
               last_used_at: nowStr,
             }
           : {
               item_id: itemId,
               checkout_count: 1,
-              units_moved: moveQty,
+              units_moved: consumeQty,
               is_pinned: false,
               last_used_at: nowStr,
             };
-        nextFrequency = [
-          ...prev.frequency.filter((f) => f.item_id !== itemId),
-          updatedFreq,
-        ];
-      }
-      return {
-        ...prev,
-        items: prev.items.map((i) => (i.id === itemId ? { ...i, quantity: newStock } : i)),
-        allocations: nextAllocs,
-        journal: [optimisticEntry, ...prev.journal],
-        frequency: nextFrequency,
-      };
-    });
+        return {
+          ...prev,
+          allocations: nextAllocs,
+          journal: prev.journal.length > 0 ? [optimisticEntry, ...prev.journal] : prev.journal,
+          frequency: [...prev.frequency.filter((f) => f.item_id !== itemId), updatedFreq],
+        };
+      });
 
-    setToast({
-      message:
-        actualDelta > 0
-          ? `Moved ${moveQty} × "${item.name}" to ${proj.name}`
-          : `Returned ${moveQty} × "${item.name}" to Home Bin`,
-      undo: () => handleAllocate(itemId, projectId, -actualDelta, source),
-    });
+      setToast({ message: `Removed ${consumeQty} × "${item.name}" from inventory (${proj.name})` });
 
-    fetch(`/api/items/${itemId}/allocate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project_id: projectId, delta: actualDelta, source }),
-    }).catch((err) => console.error("Allocate sync error:", err));
-  };
-
-  const handleConsume = (itemId: string, projectId: string, quantity: number, source: string) => {
-    if (!data || quantity <= 0) return;
-    const item = data.items.find((i) => i.id === itemId);
-    const proj = data.projects.find((p) => p.id === projectId);
-    const existingAlloc =
-      data.allocations.find((a) => a.item_id === itemId && a.project_id === projectId)?.quantity ?? 0;
-    if (!item || !proj || existingAlloc <= 0) return;
-
-    const consumeQty = Math.min(quantity, existingAlloc);
-    const newAlloc = existingAlloc - consumeQty;
-
-    const optimisticEntry: JournalEntry = {
-      id: Date.now(),
-      item_id: itemId,
-      item_name: item.name,
-      action: "CONSUMED",
-      source,
-      from_location: `Project: ${proj.name}`,
-      to_location: "Consumed / Destroyed",
-      quantity: consumeQty,
-      created_at: new Date().toISOString().replace("T", " ").slice(0, 19),
-    };
-
-    setData((prev) => {
-      if (!prev) return prev;
-      const filtered = prev.allocations.filter(
-        (a) => !(a.item_id === itemId && a.project_id === projectId)
-      );
-      const nextAllocs =
-        newAlloc > 0
-          ? [...filtered, { item_id: itemId, project_id: projectId, quantity: newAlloc }]
-          : filtered;
-      const nowStr = new Date().toISOString().replace("T", " ").slice(0, 19);
-      const existingFreq = prev.frequency.find((f) => f.item_id === itemId);
-      const updatedFreq = existingFreq
-        ? {
-            ...existingFreq,
-            checkout_count: existingFreq.checkout_count + 1,
-            units_moved: existingFreq.units_moved + consumeQty,
-            last_used_at: nowStr,
-          }
-        : {
-            item_id: itemId,
-            checkout_count: 1,
-            units_moved: consumeQty,
-            is_pinned: false,
-            last_used_at: nowStr,
-          };
-      return {
-        ...prev,
-        allocations: nextAllocs,
-        journal: [optimisticEntry, ...prev.journal],
-        frequency: [...prev.frequency.filter((f) => f.item_id !== itemId), updatedFreq],
-      };
-    });
-
-    setToast({ message: `Removed ${consumeQty} × "${item.name}" from inventory (${proj.name})` });
-
-    fetch(`/api/items/${itemId}/consume`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project_id: projectId, quantity: consumeQty, source }),
-    }).catch((err) => console.error("Consume sync error:", err));
-  };
+      fetch(`/api/items/${itemId}/consume`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project_id: projectId, quantity: consumeQty, source }),
+      }).catch((err) => console.error("Consume sync error:", err));
+    },
+    []
+  );
 
   const handleUpdateProject = async (
     projectId: string,
@@ -301,22 +370,25 @@ export function App() {
     setToast({ message: `Added "${item.name}" to Home Bin` });
   };
 
-  const handleCreateProject = async (name: string, options?: { is_incomplete?: boolean }) => {
-    const isIncomplete = Boolean(options?.is_incomplete);
-    const res = await fetch("/api/projects", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, is_incomplete: isIncomplete }),
-    });
-    if (!res.ok) return;
-    const { project } = await res.json();
-    setData((prev) => (prev ? { ...prev, projects: [...prev.projects, project] } : prev));
-    setToast({
-      message: isIncomplete
-        ? `Quick-created "${project.name}" (incomplete — fill in details on Wiki Portal)`
-        : `Created project bucket "${project.name}"`,
-    });
-  };
+  const handleCreateProject = useCallback(
+    async (name: string, options?: { is_incomplete?: boolean }) => {
+      const isIncomplete = Boolean(options?.is_incomplete);
+      const res = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, is_incomplete: isIncomplete }),
+      });
+      if (!res.ok) return;
+      const { project } = await res.json();
+      setData((prev) => (prev ? { ...prev, projects: [...prev.projects, project] } : prev));
+      setToast({
+        message: isIncomplete
+          ? `Quick-created "${project.name}" (incomplete — fill in details on Wiki Portal)`
+          : `Created project bucket "${project.name}"`,
+      });
+    },
+    []
+  );
 
   const handleDeleteProject = async (projectId: string, mode: "return" | "consume") => {
     const projName = data?.projects.find((p) => p.id === projectId)?.name ?? "Project";
@@ -427,25 +499,27 @@ export function App() {
           onAllocate={handleAllocate}
           onConsume={handleConsume}
           onCreateProject={handleCreateProject}
-          onNotify={(message) => setToast({ message })}
+          onNotify={handleNotify}
         />
       ) : (
-        <PortalView
-          data={data}
-          wikiSource={wikiSource}
-          onAllocate={handleAllocate}
-          onConsume={handleConsume}
-          onUpdateItem={handleUpdateItem}
-          onCreateItem={handleCreateItem}
-          onCreateBinTag={handleCreateBinTag}
-          onCreateStorageUnit={handleCreateStorageUnit}
-          onCreateProject={handleCreateProject}
-          onUpdateProject={handleUpdateProject}
-          onDeleteProject={handleDeleteProject}
-          onTogglePinFrequent={handleTogglePinFrequent}
-          onNotify={(message) => setToast({ message })}
-          onSwitchMode={switchMode}
-        />
+        <Suspense fallback={<div style={{ padding: 32, color: "var(--muted)" }}>Loading Portal...</div>}>
+          <PortalView
+            data={data}
+            wikiSource={wikiSource}
+            onAllocate={handleAllocate}
+            onConsume={handleConsume}
+            onUpdateItem={handleUpdateItem}
+            onCreateItem={handleCreateItem}
+            onCreateBinTag={handleCreateBinTag}
+            onCreateStorageUnit={handleCreateStorageUnit}
+            onCreateProject={handleCreateProject}
+            onUpdateProject={handleUpdateProject}
+            onDeleteProject={handleDeleteProject}
+            onTogglePinFrequent={handleTogglePinFrequent}
+            onNotify={handleNotify}
+            onSwitchMode={switchMode}
+          />
+        </Suspense>
       )}
 
       {toast && (

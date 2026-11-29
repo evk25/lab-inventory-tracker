@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Item, TagSchema } from "../types";
 
 interface Props {
@@ -15,7 +15,7 @@ interface Props {
   variant?: "kiosk" | "portal";
 }
 
-export function TagFilterBar({
+export const TagFilterBar = memo(function TagFilterBar({
   tagSchema,
   items,
   selectedTags,
@@ -202,4 +202,4 @@ export function TagFilterBar({
       )}
     </div>
   );
-}
+});

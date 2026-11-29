@@ -47,4 +47,4 @@
 
 ## Future TODOs
 
-- [ ] **Fix animations on kiosk tablet** — Adding an item to a selected bucket doesn't visually flash which bucket it was added to on the kiosk tablet.
+- [x] **Fix animations on kiosk tablet** — Replaced CSS-variable `@keyframes` & 8-digit hex with universal `rgba()` + GPU-composited `opacity` flash overlay (verify on Galaxy Tab 4).

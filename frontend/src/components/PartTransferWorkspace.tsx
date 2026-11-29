@@ -1,15 +1,244 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   BinTag,
   BootstrapData,
   Item,
   ItemFrequency,
+  ProjectAllocation,
   ProjectBucket,
   Shelf,
   StorageUnit,
 } from "../types";
-import { ShelfPhotoModal } from "./ShelfPhotoModal";
 import { TagFilterBar } from "./TagFilterBar";
+
+const ShelfPhotoModal = lazy(() =>
+  import("./ShelfPhotoModal").then((m) => ({ default: m.ShelfPhotoModal }))
+);
+
+function hexToRgba(hex: string, alpha: number): string {
+  const m = /^#([0-9a-fA-F]{6})$/.exec((hex || "").trim());
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+interface BucketRect {
+  id: string;
+  el: HTMLElement;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+interface KioskResultRowProps {
+  item: Item;
+  isSelected: boolean;
+  selectedQty: number;
+  isPinned: boolean;
+  onRowClick: (item: Item) => void;
+  onDrawerToggle: (item: Item, isSelected: boolean) => void;
+  onAdjustQty: (item: Item, delta: number) => void;
+  onOpenDetails: (item: Item) => void;
+  onMouseDragStart: (e: React.DragEvent<HTMLDivElement>, item: Item) => void;
+  onMouseDragEnd: () => void;
+  onRowTouchStart: (e: React.TouchEvent<HTMLDivElement>, item: Item) => void;
+  onRowTouchMove: (e: React.TouchEvent<HTMLDivElement>) => void;
+  onRowTouchEnd: (e: React.TouchEvent<HTMLDivElement>) => void;
+  onRowTouchCancel: () => void;
+}
+
+const KioskResultRow = memo(function KioskResultRow({
+  item,
+  isSelected,
+  selectedQty,
+  isPinned,
+  onRowClick,
+  onDrawerToggle,
+  onAdjustQty,
+  onOpenDetails,
+  onMouseDragStart,
+  onMouseDragEnd,
+  onRowTouchStart,
+  onRowTouchMove,
+  onRowTouchEnd,
+  onRowTouchCancel,
+}: KioskResultRowProps) {
+  const isOut = item.quantity <= 0;
+  return (
+    <div
+      data-item-id={item.id}
+      className={`item-card kiosk-result-row ${isSelected ? "selected" : ""} ${
+        isOut ? "out-of-stock" : ""
+      }`}
+      draggable={!isOut}
+      onDragStart={(e) => onMouseDragStart(e, item)}
+      onDragEnd={onMouseDragEnd}
+      onTouchStart={(e) => onRowTouchStart(e, item)}
+      onTouchMove={onRowTouchMove}
+      onTouchEnd={onRowTouchEnd}
+      onTouchCancel={onRowTouchCancel}
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={() => onRowClick(item)}
+    >
+      <div className="kiosk-result-row-body">
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="item-title kiosk-result-title">
+            {isPinned && (
+              <span style={{ color: "#d97706", fontSize: 13 }} title="Popular / Frequent item">
+                ★
+              </span>
+            )}
+            <span>{item.name}</span>
+          </div>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+          <span
+            className={`badge ${isOut ? "badge-low" : ""}`}
+            style={{ fontSize: 12, padding: "4px 9px" }}
+          >
+            Qty: {item.quantity}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenDetails(item);
+            }}
+          >
+            Details
+          </button>
+          {isSelected && (
+            <div className="select-qty-stepper" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="select-qty-btn"
+                aria-label="Decrease selected quantity"
+                onClick={() => onAdjustQty(item, -1)}
+              >
+                &minus;
+              </button>
+              <span className="select-qty-val">
+                {selectedQty} of {item.quantity}
+              </span>
+              <button
+                type="button"
+                className="select-qty-btn"
+                aria-label="Increase selected quantity"
+                aria-disabled={selectedQty >= item.quantity}
+                style={selectedQty >= item.quantity ? { opacity: 0.45 } : undefined}
+                onClick={() => onAdjustQty(item, 1)}
+              >
+                +
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+      <button
+        type="button"
+        className={`kiosk-row-drawer-btn ${isSelected ? "open" : ""}`}
+        aria-label={
+          isSelected
+            ? `Close quantity selector for ${item.name}`
+            : `Open quantity selector for ${item.name}`
+        }
+        aria-expanded={isSelected}
+        onClick={(e) => {
+          e.stopPropagation();
+          onDrawerToggle(item, isSelected);
+        }}
+      >
+        {isSelected ? "×" : "+"}
+      </button>
+    </div>
+  );
+});
+
+interface KioskProjectCardProps {
+  proj: ProjectBucket;
+  hasSelectedItem: boolean;
+  isDropTarget: boolean;
+  isFlashing: boolean;
+  onProjectClick: (proj: ProjectBucket) => void;
+  onProjectDragEnter: (projId: string) => void;
+  onProjectDragOver: (e: React.DragEvent<HTMLDivElement>, projId: string) => void;
+  onProjectDragLeave: (e: React.DragEvent<HTMLDivElement>) => void;
+  onProjectDrop: (e: React.DragEvent<HTMLDivElement>, projId: string) => void;
+}
+
+const KioskProjectCard = memo(function KioskProjectCard({
+  proj,
+  hasSelectedItem,
+  isDropTarget,
+  isFlashing,
+  onProjectClick,
+  onProjectDragEnter,
+  onProjectDragOver,
+  onProjectDragLeave,
+  onProjectDrop,
+}: KioskProjectCardProps) {
+  const bg25 = hexToRgba(proj.color, 0.25);
+  const bg50 = hexToRgba(proj.color, 0.5);
+
+  return (
+    <div
+      data-bucket-id={proj.id}
+      className={`bucket-card kiosk-bucket-card ${hasSelectedItem ? "ready-target" : ""} ${
+        isDropTarget ? "drop-active" : ""
+      }`}
+      style={{
+        backgroundColor: isDropTarget || isFlashing ? bg50 : bg25,
+        borderColor: hasSelectedItem || isFlashing ? proj.color : "transparent",
+      }}
+      onDragEnter={(e) => {
+        e.preventDefault();
+        onProjectDragEnter(proj.id);
+      }}
+      onDragOver={(e) => onProjectDragOver(e, proj.id)}
+      onDragLeave={onProjectDragLeave}
+      onDrop={(e) => onProjectDrop(e, proj.id)}
+      onClick={() => onProjectClick(proj)}
+    >
+      <div className="bucket-header">
+        <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{proj.name}</span>
+          {proj.is_incomplete && (
+            <span
+              className="badge badge-project"
+              title="Quick-created on Kiosk — complete metadata on Wiki Portal"
+            >
+              Incomplete
+            </span>
+          )}
+        </span>
+        {hasSelectedItem && (
+          <span
+            style={{
+              color: proj.color,
+              fontSize: 15,
+              fontWeight: 700,
+              flexShrink: 0,
+            }}
+          >
+            Select
+          </span>
+        )}
+      </div>
+    </div>
+  );
+});
 
 interface Props {
   variant: "kiosk" | "wiki";
@@ -41,6 +270,7 @@ export function PartTransferWorkspace({
   const [checkInProjId, setCheckInProjId] = useState<string>(data.projects[0]?.id ?? "");
 
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [tagMatchMode, setTagMatchMode] = useState<"all" | "any">("all");
   const [freqOnly, setFreqOnly] = useState(false);
@@ -49,19 +279,30 @@ export function PartTransferWorkspace({
   const [selectedQty, setSelectedQty] = useState<number>(1);
   const [checkInSelectedItemId, setCheckInSelectedItemId] = useState<string | null>(null);
   const [checkInSelectedQty, setCheckInSelectedQty] = useState<number>(1);
+
+  // Refs for zero-rerender touch drag on low-power tablets (Galaxy Tab 4)
   const dragItemIdRef = useRef<string | null>(null);
-  const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
-  const [touchGhost, setTouchGhost] = useState<{
-    x: number;
-    y: number;
-    name: string;
-    qty: number;
-  } | null>(null);
-  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const selectedItemIdRef = useRef<string | null>(selectedItemId);
+  selectedItemIdRef.current = selectedItemId;
+  const selectedQtyRef = useRef<number>(selectedQty);
+  selectedQtyRef.current = selectedQty;
+
+  const [mouseDropTarget, setMouseDropTarget] = useState<string | null>(null);
   const [flashedBucketId, setFlashedBucketId] = useState<string | null>(null);
   const flashTimerRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const suppressNextClickRef = useRef(false);
+  const ghostElRef = useRef<HTMLDivElement>(null);
+  const ghostNameRef = useRef<HTMLSpanElement>(null);
+  const ghostQtyRef = useRef<HTMLSpanElement>(null);
+  const resultsScrollRef = useRef<HTMLDivElement>(null);
+  const projectsScrollRef = useRef<HTMLDivElement>(null);
+  const bucketRectsRef = useRef<BucketRect[]>([]);
+  const activeTouchBucketElRef = useRef<HTMLElement | null>(null);
+  const activeTouchBucketIdRef = useRef<string | null>(null);
+  const activeSourceRowElRef = useRef<HTMLElement | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+  const pendingGhostPosRef = useRef<{ x: number; y: number } | null>(null);
   const touchDragRef = useRef<{
     itemId: string;
     name: string;
@@ -69,14 +310,127 @@ export function PartTransferWorkspace({
     startX: number;
     startY: number;
     active: boolean;
+    sourceEl: HTMLElement | null;
   } | null>(null);
 
-  const clearLongPressTimer = () => {
+  const [expandedProjectId, setExpandedProjectId] = useState<string | null>(null);
+  const [photoItem, setPhotoItem] = useState<Item | null>(null);
+  const [newProjName, setNewProjName] = useState("");
+  const [showNewProj, setShowNewProj] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const clearLongPressTimer = useCallback(() => {
     if (longPressTimerRef.current !== null) {
       window.clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;
     }
-  };
+  }, []);
+
+  const setScrollLocked = useCallback((locked: boolean) => {
+    const r = resultsScrollRef.current;
+    const p = projectsScrollRef.current;
+    if (r) {
+      r.style.overflowY = locked ? "hidden" : "";
+      r.style.touchAction = locked ? "none" : "";
+    }
+    if (p) {
+      p.style.overflowY = locked ? "hidden" : "";
+      p.style.touchAction = locked ? "none" : "";
+    }
+  }, []);
+
+  const clearTouchDragVisuals = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    pendingGhostPosRef.current = null;
+    if (ghostElRef.current) {
+      ghostElRef.current.style.display = "none";
+    }
+    if (activeTouchBucketElRef.current) {
+      activeTouchBucketElRef.current.classList.remove("drop-active");
+      activeTouchBucketElRef.current = null;
+    }
+    activeTouchBucketIdRef.current = null;
+    if (activeSourceRowElRef.current) {
+      activeSourceRowElRef.current.classList.remove("is-dragging");
+      activeSourceRowElRef.current = null;
+    }
+    bucketRectsRef.current = [];
+    setScrollLocked(false);
+  }, [setScrollLocked]);
+
+  const updateTouchGhostPosition = useCallback((x: number, y: number) => {
+    pendingGhostPosRef.current = { x, y };
+    if (rafIdRef.current === null) {
+      rafIdRef.current = window.requestAnimationFrame(() => {
+        rafIdRef.current = null;
+        const pos = pendingGhostPosRef.current;
+        const el = ghostElRef.current;
+        if (pos && el) {
+          el.style.transform = `translate3d(${pos.x}px, ${pos.y}px, 0) translate(-50%, -50%)`;
+        }
+      });
+    }
+
+    // Fast O(N) arithmetic hit-test against cached project rects (zero layout thrashing)
+    let matched: BucketRect | null = null;
+    const rects = bucketRectsRef.current;
+    for (let i = 0; i < rects.length; i++) {
+      const b = rects[i];
+      if (x >= b.left && x <= b.right && y >= b.top && y <= b.bottom) {
+        matched = b;
+        break;
+      }
+    }
+
+    const prevEl = activeTouchBucketElRef.current;
+    const nextEl = matched ? matched.el : null;
+    if (prevEl !== nextEl) {
+      if (prevEl) prevEl.classList.remove("drop-active");
+      if (nextEl) nextEl.classList.add("drop-active");
+      activeTouchBucketElRef.current = nextEl;
+      activeTouchBucketIdRef.current = matched ? matched.id : null;
+    }
+  }, []);
+
+  const activateTouchDrag = useCallback(
+    (x: number, y: number) => {
+      const state = touchDragRef.current;
+      if (!state || state.active) return;
+      state.active = true;
+      dragItemIdRef.current = state.itemId;
+
+      // Snapshot project card hit boxes once at drag start
+      const container = projectsScrollRef.current;
+      if (container) {
+        const nodes = container.querySelectorAll<HTMLElement>("[data-bucket-id]");
+        const rects: BucketRect[] = [];
+        nodes.forEach((node) => {
+          const id = node.dataset.bucketId;
+          if (!id) return;
+          const r = node.getBoundingClientRect();
+          rects.push({ id, el: node, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+        });
+        bucketRectsRef.current = rects;
+      }
+
+      if (state.sourceEl) {
+        state.sourceEl.classList.add("is-dragging");
+        activeSourceRowElRef.current = state.sourceEl;
+      }
+      if (ghostNameRef.current) ghostNameRef.current.textContent = state.name;
+      if (ghostQtyRef.current) ghostQtyRef.current.textContent = `×${state.qty}`;
+      if (ghostElRef.current) {
+        ghostElRef.current.style.display = "inline-flex";
+        ghostElRef.current.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+      }
+      setScrollLocked(true);
+      updateTouchGhostPosition(x, y);
+    },
+    [setScrollLocked, updateTouchGhostPosition]
+  );
 
   useEffect(() => {
     const onGlobalTouchMove = (e: TouchEvent) => {
@@ -98,13 +452,9 @@ export function PartTransferWorkspace({
     return () => {
       window.removeEventListener("touchmove", onGlobalTouchMove);
       clearLongPressTimer();
+      clearTouchDragVisuals();
     };
-  }, []);
-  const [expandedProjectId, setExpandedProjectId] = useState<string | null>(null);
-  const [photoItem, setPhotoItem] = useState<Item | null>(null);
-  const [newProjName, setNewProjName] = useState("");
-  const [showNewProj, setShowNewProj] = useState(false);
-  const searchRef = useRef<HTMLInputElement>(null);
+  }, [clearLongPressTimer, clearTouchDragVisuals]);
 
   const freqMap = useMemo(() => {
     const m = new Map<string, ItemFrequency>();
@@ -117,14 +467,23 @@ export function PartTransferWorkspace({
     return new Set((platGroup?.tags ?? []).map((t) => t.toLowerCase()));
   }, [data.tag_schema]);
 
-  const handleToggleTag = (tag: string) => {
+  const handleToggleTag = useCallback((tag: string) => {
     const key = tag.toLowerCase();
     setSelectedTags((prev) =>
       prev.some((t) => t.toLowerCase() === key)
         ? prev.filter((t) => t.toLowerCase() !== key)
         : [...prev, tag]
     );
-  };
+  }, []);
+
+  const handleClearTags = useCallback(() => {
+    setSelectedTags([]);
+    setFreqOnly(false);
+  }, []);
+
+  const handleToggleFreqOnly = useCallback(() => {
+    setFreqOnly((v) => !v);
+  }, []);
 
   const projectMap = useMemo(() => {
     const m = new Map<string, ProjectBucket>();
@@ -135,6 +494,29 @@ export function PartTransferWorkspace({
   const itemMap = useMemo(() => {
     const m = new Map<string, Item>();
     data.items.forEach((i) => m.set(i.id, i));
+    return m;
+  }, [data.items]);
+
+  // Pre-build lowercase search text & tag sets once per items update (zero .toLowerCase() per keystroke)
+  const searchIndex = useMemo(() => {
+    const m = new Map<string, { haystack: string; tagsLower: Set<string> }>();
+    for (const item of data.items) {
+      const tagsLower = new Set<string>();
+      for (const t of item.tags ?? []) tagsLower.add(t.toLowerCase());
+      if (item.category) tagsLower.add(item.category.toLowerCase());
+      const haystack = [
+        item.name,
+        item.category,
+        ...(item.tags ?? []),
+        item.description || "",
+        item.home_location_label,
+        item.material,
+        item.specs,
+      ]
+        .join("\0")
+        .toLowerCase();
+      m.set(item.id, { haystack, tagsLower });
+    }
     return m;
   }, [data.items]);
 
@@ -149,34 +531,25 @@ export function PartTransferWorkspace({
   }, [data.shelves, data.storage_units, data.bin_tags]);
 
   const filteredItems = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     const selLower = selectedTags.map((t) => t.toLowerCase());
     const matched = data.items.filter((item) => {
       if (freqOnly) {
         const f = freqMap.get(item.id);
         if (!f || (!f.is_pinned && f.checkout_count <= 0)) return false;
       }
-      if (selLower.length > 0) {
-        const itemTagsLower = new Set((item.tags ?? []).map((t) => t.toLowerCase()));
-        if (item.category) itemTagsLower.add(item.category.toLowerCase());
-        const ok =
-          tagMatchMode === "all"
-            ? selLower.every((t) => itemTagsLower.has(t))
-            : selLower.some((t) => itemTagsLower.has(t));
-        if (!ok) return false;
-      }
       if (stockFilter === "in_stock" && item.quantity <= 0) return false;
       if (stockFilter === "out" && item.quantity > 0) return false;
+      const idx = searchIndex.get(item.id);
+      if (selLower.length > 0 && idx) {
+        const ok =
+          tagMatchMode === "all"
+            ? selLower.every((t) => idx.tagsLower.has(t))
+            : selLower.some((t) => idx.tagsLower.has(t));
+        if (!ok) return false;
+      }
       if (!q) return true;
-      return (
-        item.name.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q) ||
-        (item.tags ?? []).some((t) => t.toLowerCase().includes(q)) ||
-        (item.description || "").toLowerCase().includes(q) ||
-        item.home_location_label.toLowerCase().includes(q) ||
-        item.material.toLowerCase().includes(q) ||
-        item.specs.toLowerCase().includes(q)
-      );
+      return idx ? idx.haystack.includes(q) : item.name.toLowerCase().includes(q);
     });
     if (freqOnly) {
       return [...matched].sort((a, b) => {
@@ -192,73 +565,273 @@ export function PartTransferWorkspace({
       });
     }
     return matched;
-  }, [data.items, query, selectedTags, tagMatchMode, freqOnly, freqMap, stockFilter]);
+  }, [data.items, deferredQuery, selectedTags, tagMatchMode, freqOnly, freqMap, stockFilter, searchIndex]);
 
   const selectedItem = useMemo(
-    () => data.items.find((i) => i.id === selectedItemId) ?? null,
-    [data.items, selectedItemId]
+    () => (selectedItemId ? itemMap.get(selectedItemId) ?? null : null),
+    [itemMap, selectedItemId]
   );
 
-  const triggerBucketFlash = (projectId: string) => {
-    if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
-    setFlashedBucketId(null);
-    requestAnimationFrame(() => {
-      setFlashedBucketId(projectId);
-      flashTimerRef.current = window.setTimeout(() => setFlashedBucketId(null), 550);
-    });
-  };
-
-  const handleSelectItemTap = (item: Item) => {
-    if (item.quantity <= 0) {
-      onNotify?.("Item Out of Stock");
-      return;
+  // Instant 2-paint color swap (no CSS @keyframes — avoids software-WebRender CPU jank on Tab 4)
+  const triggerBucketFlash = useCallback((projectId: string) => {
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current);
     }
-    if (selectedItemId === item.id) {
-      if (selectedQty >= item.quantity) {
+    setFlashedBucketId(projectId);
+    flashTimerRef.current = window.setTimeout(() => {
+      setFlashedBucketId(null);
+      flashTimerRef.current = null;
+    }, 260);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleSelectItemTap = useCallback(
+    (item: Item) => {
+      if (suppressNextClickRef.current) return;
+      if (item.quantity <= 0) {
         onNotify?.("Item Out of Stock");
         return;
       }
-      setSelectedQty((q) => Math.min(q + 1, item.quantity));
-    } else {
-      setSelectedItemId(item.id);
-      setSelectedQty(1);
-    }
-  };
-
-  const handleAdjustSelectedQty = (item: Item, delta: number) => {
-    if (delta > 0) {
-      if (selectedQty >= item.quantity) {
-        onNotify?.("Item Out of Stock");
-        return;
-      }
-      setSelectedQty((q) => Math.min(q + 1, item.quantity));
-    } else {
-      if (selectedQty <= 1) {
-        setSelectedItemId(null);
-        setSelectedQty(1);
+      if (selectedItemIdRef.current === item.id) {
+        if (selectedQtyRef.current >= item.quantity) {
+          onNotify?.("Item Out of Stock");
+          return;
+        }
+        setSelectedQty((q) => Math.min(q + 1, item.quantity));
       } else {
-        setSelectedQty((q) => q - 1);
-      }
-    }
-  };
-
-  const handleDropOnProject = (projectId: string, dataTransferId?: string) => {
-    const id = dataTransferId || dragItemIdRef.current;
-    if (id) {
-      const draggedItem = itemMap.get(id);
-      const qtyToMove = id === selectedItemId ? selectedQty : 1;
-      onAllocate(id, projectId, qtyToMove, sourceLabel);
-      if (draggedItem && draggedItem.quantity > 0) {
-        triggerBucketFlash(projectId);
-      }
-      if (id === selectedItemId) {
-        setSelectedItemId(null);
+        setSelectedItemId(item.id);
         setSelectedQty(1);
       }
-    }
+    },
+    [onNotify]
+  );
+
+  const handleDrawerToggle = useCallback(
+    (item: Item, isSelected: boolean) => {
+      if (isSelected) {
+        setSelectedItemId(null);
+        setSelectedQty(1);
+      } else if (item.quantity <= 0) {
+        onNotify?.("Item Out of Stock");
+      } else {
+        setSelectedItemId(item.id);
+        setSelectedQty(1);
+      }
+    },
+    [onNotify]
+  );
+
+  const handleAdjustSelectedQty = useCallback(
+    (item: Item, delta: number) => {
+      if (delta > 0) {
+        if (selectedQtyRef.current >= item.quantity) {
+          onNotify?.("Item Out of Stock");
+          return;
+        }
+        setSelectedQty((q) => Math.min(q + 1, item.quantity));
+      } else {
+        if (selectedQtyRef.current <= 1) {
+          setSelectedItemId(null);
+          setSelectedQty(1);
+        } else {
+          setSelectedQty((q) => q - 1);
+        }
+      }
+    },
+    [onNotify]
+  );
+
+  const handleDropOnProject = useCallback(
+    (projectId: string, dataTransferId?: string) => {
+      const id = dataTransferId || dragItemIdRef.current;
+      if (id) {
+        const draggedItem = itemMap.get(id);
+        const qtyToMove = id === selectedItemIdRef.current ? selectedQtyRef.current : 1;
+        onAllocate(id, projectId, qtyToMove, sourceLabel);
+        if (draggedItem && draggedItem.quantity > 0) {
+          triggerBucketFlash(projectId);
+        }
+        if (id === selectedItemIdRef.current) {
+          setSelectedItemId(null);
+          setSelectedQty(1);
+        }
+      }
+      dragItemIdRef.current = null;
+      setMouseDropTarget(null);
+    },
+    [itemMap, onAllocate, sourceLabel, triggerBucketFlash]
+  );
+
+  const handleMouseDragStart = useCallback((e: React.DragEvent<HTMLDivElement>, item: Item) => {
+    e.dataTransfer.setData("text/plain", item.id);
+    e.dataTransfer.effectAllowed = "move";
+    dragItemIdRef.current = item.id;
+    const qty = item.id === selectedItemIdRef.current ? selectedQtyRef.current : 1;
+    const ghost = document.createElement("div");
+    ghost.className = "drag-ghost-rect";
+    ghost.style.position = "fixed";
+    ghost.style.top = "-9999px";
+    ghost.style.left = "-9999px";
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "drag-ghost-name";
+    nameSpan.textContent = item.name;
+    const qtySpan = document.createElement("span");
+    qtySpan.className = "drag-ghost-qty";
+    qtySpan.textContent = `×${qty}`;
+    ghost.appendChild(nameSpan);
+    ghost.appendChild(qtySpan);
+    document.body.appendChild(ghost);
+    e.dataTransfer.setDragImage(
+      ghost,
+      Math.round(ghost.offsetWidth / 2),
+      Math.round(ghost.offsetHeight / 2)
+    );
+    window.requestAnimationFrame(() => ghost.remove());
+  }, []);
+
+  const handleMouseDragEnd = useCallback(() => {
     dragItemIdRef.current = null;
-    setDropTarget(null);
-  };
+    setMouseDropTarget(null);
+  }, []);
+
+  const handleRowTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>, item: Item) => {
+      if (item.quantity <= 0) return;
+      if ((e.target as HTMLElement).closest("button")) return;
+      clearLongPressTimer();
+      const t = e.touches[0];
+      const qty = item.id === selectedItemIdRef.current ? selectedQtyRef.current : 1;
+      touchDragRef.current = {
+        itemId: item.id,
+        name: item.name,
+        qty,
+        startX: t.clientX,
+        startY: t.clientY,
+        active: false,
+        sourceEl: e.currentTarget,
+      };
+      longPressTimerRef.current = window.setTimeout(() => {
+        longPressTimerRef.current = null;
+        const state = touchDragRef.current;
+        if (!state || state.active || state.itemId !== item.id) return;
+        activateTouchDrag(state.startX, state.startY);
+        navigator.vibrate?.(15);
+      }, 220);
+    },
+    [activateTouchDrag, clearLongPressTimer]
+  );
+
+  const handleRowTouchMove = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      const state = touchDragRef.current;
+      if (!state) return;
+      const t = e.touches[0];
+      const dx = Math.abs(t.clientX - state.startX);
+      const dy = Math.abs(t.clientY - state.startY);
+      if (!state.active) {
+        if (dy > 10 && dy >= dx) {
+          clearLongPressTimer();
+          touchDragRef.current = null;
+          return;
+        }
+        if (dx > 14 && dx > dy) {
+          clearLongPressTimer();
+          activateTouchDrag(t.clientX, t.clientY);
+          return;
+        }
+        return;
+      }
+      updateTouchGhostPosition(t.clientX, t.clientY);
+    },
+    [activateTouchDrag, clearLongPressTimer, updateTouchGhostPosition]
+  );
+
+  const handleRowTouchEnd = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      clearLongPressTimer();
+      const state = touchDragRef.current;
+      const targetProjId = activeTouchBucketIdRef.current;
+      touchDragRef.current = null;
+      clearTouchDragVisuals();
+      if (!state || !state.active) return;
+      suppressNextClickRef.current = true;
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 80);
+      if (targetProjId) {
+        handleDropOnProject(targetProjId, state.itemId);
+      } else {
+        // Fallback check on changedTouches in case finger jumped on final frame
+        const t = e.changedTouches[0];
+        if (t) {
+          const el = document.elementFromPoint(t.clientX, t.clientY);
+          const bucketEl = el?.closest("[data-bucket-id]") as HTMLElement | null;
+          if (bucketEl?.dataset.bucketId) {
+            handleDropOnProject(bucketEl.dataset.bucketId, state.itemId);
+            return;
+          }
+        }
+        dragItemIdRef.current = null;
+      }
+    },
+    [clearLongPressTimer, clearTouchDragVisuals, handleDropOnProject]
+  );
+
+  const handleRowTouchCancel = useCallback(() => {
+    clearLongPressTimer();
+    touchDragRef.current = null;
+    dragItemIdRef.current = null;
+    clearTouchDragVisuals();
+  }, [clearLongPressTimer, clearTouchDragVisuals]);
+
+  const handleKioskProjectClick = useCallback(
+    (proj: ProjectBucket) => {
+      const selId = selectedItemIdRef.current;
+      if (!selId) return;
+      const selItem = itemMap.get(selId);
+      if (selItem) {
+        onAllocate(selItem.id, proj.id, selectedQtyRef.current, sourceLabel);
+        if (selItem.quantity > 0) {
+          triggerBucketFlash(proj.id);
+        }
+      }
+      setSelectedItemId(null);
+      setSelectedQty(1);
+    },
+    [itemMap, onAllocate, sourceLabel, triggerBucketFlash]
+  );
+
+  const handleProjectDragEnter = useCallback((projId: string) => {
+    setMouseDropTarget(projId);
+  }, []);
+
+  const handleProjectDragOver = useCallback((e: React.DragEvent<HTMLDivElement>, projId: string) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    setMouseDropTarget((prev) => (prev === projId ? prev : projId));
+  }, []);
+
+  const handleProjectDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+      setMouseDropTarget(null);
+    }
+  }, []);
+
+  const handleProjectDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>, projId: string) => {
+      e.preventDefault();
+      const dtId = e.dataTransfer.getData("text/plain");
+      handleDropOnProject(projId, dtId);
+    },
+    [handleDropOnProject]
+  );
 
   const getUnitName = (item: Item) => {
     if (!item.home_bin_tag_id) return "";
@@ -268,12 +841,29 @@ export function PartTransferWorkspace({
     return unit ? unit.name.split(":")[0] : "";
   };
 
-  const compareAllocByName = (a: { item_id: string }, b: { item_id: string }) =>
-    (itemMap.get(a.item_id)?.name ?? "").localeCompare(
-      itemMap.get(b.item_id)?.name ?? "",
-      undefined,
-      { sensitivity: "base", numeric: true }
-    );
+  const compareAllocByName = useCallback(
+    (a: { item_id: string }, b: { item_id: string }) =>
+      (itemMap.get(a.item_id)?.name ?? "").localeCompare(
+        itemMap.get(b.item_id)?.name ?? "",
+        undefined,
+        { sensitivity: "base", numeric: true }
+      ),
+    [itemMap]
+  );
+
+  // Only compute per-project allocation lists in Wiki Quick Move variant (Kiosk Check Out cards don't display them)
+  const wikiAllocationsByProject = useMemo(() => {
+    if (isKiosk) return null;
+    const m = new Map<string, ProjectAllocation[]>();
+    for (const a of data.allocations) {
+      if (a.quantity <= 0) continue;
+      const list = m.get(a.project_id) ?? [];
+      list.push(a);
+      m.set(a.project_id, list);
+    }
+    m.forEach((list) => list.sort(compareAllocByName));
+    return m;
+  }, [isKiosk, data.allocations, compareAllocByName]);
 
   const handleSelectCheckInTap = (itemId: string, maxQty: number) => {
     if (checkInSelectedItemId === itemId) {
@@ -305,13 +895,15 @@ export function PartTransferWorkspace({
     }
   };
 
-  const activeCheckInProj =
-    projectMap.get(checkInProjId) ?? data.projects[0] ?? null;
-  const checkInAllocs = activeCheckInProj
-    ? data.allocations
-        .filter((a) => a.project_id === activeCheckInProj.id && a.quantity > 0)
-        .sort(compareAllocByName)
-    : [];
+  const activeCheckInProj = projectMap.get(checkInProjId) ?? data.projects[0] ?? null;
+  const checkInAllocs = useMemo(() => {
+    if (!isKiosk || kioskTab !== "checkin" || !activeCheckInProj) return [];
+    return data.allocations
+      .filter((a) => a.project_id === activeCheckInProj.id && a.quantity > 0)
+      .sort(compareAllocByName);
+  }, [isKiosk, kioskTab, activeCheckInProj, data.allocations, compareAllocByName]);
+
+  const hasSelectedItem = Boolean(selectedItem);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
@@ -327,7 +919,7 @@ export function PartTransferWorkspace({
             className={`tab-btn ${kioskTab === "checkin" ? "active" : ""}`}
             onClick={() => setKioskTab("checkin")}
           >
-            View Project Items
+            Modify Project Items
           </button>
         </div>
       )}
@@ -342,7 +934,7 @@ export function PartTransferWorkspace({
               <input
                 ref={searchRef}
                 className="input"
-                placeholder="Search spare inventory by part, spec, material, or home bin..."
+                placeholder="Search spare inventory by part, tag, spec, material, or home bin..."
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -374,21 +966,18 @@ export function PartTransferWorkspace({
               items={data.items}
               selectedTags={selectedTags}
               onToggleTag={handleToggleTag}
-              onClearAll={() => {
-                setSelectedTags([]);
-                setFreqOnly(false);
-              }}
+              onClearAll={handleClearTags}
               matchMode={tagMatchMode}
               onChangeMatchMode={setTagMatchMode}
               freqOnly={freqOnly}
-              onToggleFreqOnly={() => setFreqOnly((v) => !v)}
+              onToggleFreqOnly={handleToggleFreqOnly}
               freqCount={data.frequency?.length ?? 0}
               variant={isKiosk ? "kiosk" : "portal"}
             />
           </div>
 
           <div className="kiosk-main" style={isKiosk ? { padding: 0, gap: 0 } : undefined}>
-            {/* LEFT PANE: SPARE INVENTORY */}
+            {/* LEFT PANE: RESULTS / SPARE INVENTORY */}
             <div
               className="pane"
               style={
@@ -412,215 +1001,54 @@ export function PartTransferWorkspace({
                 )}
               </div>
               <div
+                ref={resultsScrollRef}
                 className="pane-scroll"
-                style={
-                  isKiosk
-                    ? {
-                        padding: 8,
-                        gap: 8,
-                        ...(touchGhost ? { overflowY: "hidden", touchAction: "none" } : {}),
-                      }
-                    : undefined
-                }
+                style={isKiosk ? { padding: 8, gap: 8 } : undefined}
               >
-                {filteredItems.map((item) => {
-                  const unitShort = getUnitName(item);
-                  const isSelected = selectedItemId === item.id;
-
-                  return (
-                    <div
-                      key={item.id}
-                      className={`item-card ${isSelected ? "selected" : ""} ${
-                        item.quantity <= 0 ? "out-of-stock" : ""
-                      }`}
-                      style={{
-                        ...(isKiosk
-                          ? {
-                              minHeight: 54,
-                              padding: 0,
-                              gap: 0,
-                              alignItems: "stretch",
-                              overflow: "hidden",
-                              flexShrink: 0,
-                              touchAction: "pan-y",
-                            }
-                          : {}),
-                        ...(draggingItemId === item.id ? { opacity: 0.45 } : {}),
-                      }}
-                      draggable={item.quantity > 0}
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData("text/plain", item.id);
-                        e.dataTransfer.effectAllowed = "move";
-                        dragItemIdRef.current = item.id;
-                        setDraggingItemId(item.id);
-                        const qty = item.id === selectedItemId ? selectedQty : 1;
-                        const ghost = document.createElement("div");
-                        ghost.className = "drag-ghost-rect";
-                        ghost.style.position = "fixed";
-                        ghost.style.top = "-9999px";
-                        ghost.style.left = "-9999px";
-                        const nameSpan = document.createElement("span");
-                        nameSpan.className = "drag-ghost-name";
-                        nameSpan.textContent = item.name;
-                        const qtySpan = document.createElement("span");
-                        qtySpan.className = "drag-ghost-qty";
-                        qtySpan.textContent = `×${qty}`;
-                        ghost.appendChild(nameSpan);
-                        ghost.appendChild(qtySpan);
-                        document.body.appendChild(ghost);
-                        e.dataTransfer.setDragImage(
-                          ghost,
-                          Math.round(ghost.offsetWidth / 2),
-                          Math.round(ghost.offsetHeight / 2)
-                        );
-                        requestAnimationFrame(() => ghost.remove());
-                      }}
-                      onDragEnd={() => {
-                        dragItemIdRef.current = null;
-                        setDraggingItemId(null);
-                        setDropTarget(null);
-                      }}
-                      onTouchStart={(e) => {
-                        if (item.quantity <= 0) return;
-                        if ((e.target as HTMLElement).closest("button")) return;
-                        clearLongPressTimer();
-                        const t = e.touches[0];
-                        const qty = item.id === selectedItemId ? selectedQty : 1;
-                        touchDragRef.current = {
-                          itemId: item.id,
-                          name: item.name,
-                          qty,
-                          startX: t.clientX,
-                          startY: t.clientY,
-                          active: false,
-                        };
-                        longPressTimerRef.current = window.setTimeout(() => {
-                          longPressTimerRef.current = null;
-                          const state = touchDragRef.current;
-                          if (!state || state.active || state.itemId !== item.id) return;
-                          state.active = true;
-                          dragItemIdRef.current = state.itemId;
-                          setDraggingItemId(state.itemId);
-                          setTouchGhost({
-                            x: state.startX,
-                            y: state.startY,
-                            name: state.name,
-                            qty: state.qty,
-                          });
-                          navigator.vibrate?.(15);
-                        }, 220);
-                      }}
-                      onTouchMove={(e) => {
-                        const state = touchDragRef.current;
-                        if (!state) return;
-                        const t = e.touches[0];
-                        const dx = Math.abs(t.clientX - state.startX);
-                        const dy = Math.abs(t.clientY - state.startY);
-                        if (!state.active) {
-                          if (dy > 10 && dy >= dx) {
-                            // User is scrolling vertically; cancel long-press pickup
-                            clearLongPressTimer();
-                            touchDragRef.current = null;
-                            return;
-                          }
-                          if (dx > 16 && dx > dy) {
-                            clearLongPressTimer();
-                            state.active = true;
-                            dragItemIdRef.current = state.itemId;
-                            setDraggingItemId(state.itemId);
-                          }
-                        }
-                        if (state.active) {
-                          setTouchGhost({
-                            x: t.clientX,
-                            y: t.clientY,
-                            name: state.name,
-                            qty: state.qty,
-                          });
-                          const el = document.elementFromPoint(t.clientX, t.clientY);
-                          const bucketEl = el?.closest("[data-bucket-id]") as HTMLElement | null;
-                          setDropTarget(bucketEl?.dataset.bucketId ?? null);
-                        }
-                      }}
-                      onTouchEnd={(e) => {
-                        clearLongPressTimer();
-                        const state = touchDragRef.current;
-                        touchDragRef.current = null;
-                        setTouchGhost(null);
-                        setDraggingItemId(null);
-                        if (!state || !state.active) return;
-                        suppressNextClickRef.current = true;
-                        window.setTimeout(() => {
-                          suppressNextClickRef.current = false;
-                        }, 80);
-                        const t = e.changedTouches[0];
-                        const el = document.elementFromPoint(t.clientX, t.clientY);
-                        const bucketEl = el?.closest("[data-bucket-id]") as HTMLElement | null;
-                        const targetProjId = bucketEl?.dataset.bucketId;
-                        if (targetProjId) {
-                          handleDropOnProject(targetProjId, state.itemId);
-                        } else {
-                          dragItemIdRef.current = null;
-                          setDropTarget(null);
-                        }
-                      }}
-                      onTouchCancel={() => {
-                        clearLongPressTimer();
-                        touchDragRef.current = null;
-                        dragItemIdRef.current = null;
-                        setTouchGhost(null);
-                        setDraggingItemId(null);
-                        setDropTarget(null);
-                      }}
-                      onContextMenu={(e) => {
-                        if (isKiosk) e.preventDefault();
-                      }}
-                      onClick={() => {
-                        if (suppressNextClickRef.current) return;
-                        handleSelectItemTap(item);
-                      }}
-                    >
-                      <div
-                        style={
-                          isKiosk
-                            ? {
-                                flex: 1,
-                                minWidth: 0,
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                gap: 8,
-                                padding: "10px 10px 10px 12px",
-                              }
-                            : { display: "contents" }
-                        }
-                      >
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div
-                            className="item-title"
-                            style={
-                              isKiosk
-                                ? {
-                                    fontSize: 16,
-                                    marginBottom: 0,
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: 6,
-                                  }
-                                : undefined
-                            }
-                          >
-                            {freqMap.get(item.id)?.is_pinned && (
-                              <span
-                                style={{ color: "#d97706", fontSize: 13 }}
-                                title="Popular / Frequent item"
-                              >
-                                ★
-                              </span>
-                            )}
-                            <span>{item.name}</span>
-                          </div>
-                          {!isKiosk && (
+                {isKiosk
+                  ? filteredItems.map((item) => {
+                      const isSelected = selectedItemId === item.id;
+                      return (
+                        <KioskResultRow
+                          key={item.id}
+                          item={item}
+                          isSelected={isSelected}
+                          selectedQty={isSelected ? selectedQty : 1}
+                          isPinned={Boolean(freqMap.get(item.id)?.is_pinned)}
+                          onRowClick={handleSelectItemTap}
+                          onDrawerToggle={handleDrawerToggle}
+                          onAdjustQty={handleAdjustSelectedQty}
+                          onOpenDetails={setPhotoItem}
+                          onMouseDragStart={handleMouseDragStart}
+                          onMouseDragEnd={handleMouseDragEnd}
+                          onRowTouchStart={handleRowTouchStart}
+                          onRowTouchMove={handleRowTouchMove}
+                          onRowTouchEnd={handleRowTouchEnd}
+                          onRowTouchCancel={handleRowTouchCancel}
+                        />
+                      );
+                    })
+                  : filteredItems.map((item) => {
+                      const unitShort = getUnitName(item);
+                      const isSelected = selectedItemId === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          className={`item-card ${isSelected ? "selected" : ""} ${
+                            item.quantity <= 0 ? "out-of-stock" : ""
+                          }`}
+                          draggable={item.quantity > 0}
+                          onDragStart={(e) => handleMouseDragStart(e, item)}
+                          onDragEnd={handleMouseDragEnd}
+                          onClick={() => handleSelectItemTap(item)}
+                        >
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div className="item-title">
+                              {freqMap.get(item.id)?.is_pinned && (
+                                <span style={{ color: "#d97706", marginRight: 6 }}>★</span>
+                              )}
+                              {item.name}
+                            </div>
                             <div className="item-meta">
                               {(item.tags ?? []).slice(0, 3).map((tag) => (
                                 <span
@@ -640,81 +1068,45 @@ export function PartTransferWorkspace({
                                 {item.home_location_label || "Unassigned"}
                               </span>
                             </div>
-                          )}
-                        </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-                          {isKiosk && (
-                            <span
-                              className={`badge ${item.quantity === 0 ? "badge-low" : ""}`}
-                              style={{ fontSize: 12, padding: "4px 9px" }}
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPhotoItem(item);
+                              }}
                             >
-                              Qty: {item.quantity}
-                            </span>
-                          )}
-                          <button
-                            className="btn btn-sm"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPhotoItem(item);
-                            }}
-                          >
-                            Details
-                          </button>
-                          {isSelected && (
-                            <div
-                              className="select-qty-stepper"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <button
-                                type="button"
-                                className="select-qty-btn"
-                                aria-label="Decrease selected quantity"
-                                onClick={() => handleAdjustSelectedQty(item, -1)}
-                              >
-                                &minus;
-                              </button>
-                              <span className="select-qty-val">
-                                {selectedQty} of {item.quantity}
-                              </span>
-                              <button
-                                type="button"
-                                className="select-qty-btn"
-                                aria-label="Increase selected quantity"
-                                aria-disabled={selectedQty >= item.quantity}
-                                style={selectedQty >= item.quantity ? { opacity: 0.45 } : undefined}
-                                onClick={() => handleAdjustSelectedQty(item, 1)}
-                              >
-                                +
-                              </button>
-                            </div>
-                          )}
+                              Details
+                            </button>
+                            {isSelected && (
+                              <div className="select-qty-stepper" onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  className="select-qty-btn"
+                                  onClick={() => handleAdjustSelectedQty(item, -1)}
+                                >
+                                  &minus;
+                                </button>
+                                <span className="select-qty-val">
+                                  {selectedQty} of {item.quantity}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="select-qty-btn"
+                                  aria-disabled={selectedQty >= item.quantity}
+                                  style={selectedQty >= item.quantity ? { opacity: 0.45 } : undefined}
+                                  onClick={() => handleAdjustSelectedQty(item, 1)}
+                                >
+                                  +
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                      {isKiosk && (
-                        <button
-                          type="button"
-                          className={`kiosk-row-drawer-btn ${isSelected ? "open" : ""}`}
-                          aria-label={isSelected ? `Close quantity selector for ${item.name}` : `Open quantity selector for ${item.name}`}
-                          aria-expanded={isSelected}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (isSelected) {
-                              setSelectedItemId(null);
-                              setSelectedQty(1);
-                            } else if (item.quantity <= 0) {
-                              onNotify?.("Item Out of Stock");
-                            } else {
-                              setSelectedItemId(item.id);
-                              setSelectedQty(1);
-                            }
-                          }}
-                        >
-                          {isSelected ? "×" : "+"}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+                      );
+                    })}
                 {filteredItems.length === 0 && (
                   <div style={{ padding: 24, textAlign: "center", color: "var(--muted)" }}>
                     No matching parts found.
@@ -723,7 +1115,7 @@ export function PartTransferWorkspace({
               </div>
             </div>
 
-            {/* RIGHT PANE: PROJECT BUCKETS */}
+            {/* RIGHT PANE: AVAILABLE PROJECTS */}
             <div
               className="pane"
               style={isKiosk ? { borderRadius: 0, border: "none" } : undefined}
@@ -754,16 +1146,9 @@ export function PartTransferWorkspace({
                 )}
               </div>
               <div
+                ref={projectsScrollRef}
                 className="pane-scroll"
-                style={
-                  isKiosk
-                    ? {
-                        padding: 8,
-                        gap: 8,
-                        ...(touchGhost ? { overflowY: "hidden", touchAction: "none" } : {}),
-                      }
-                    : undefined
-                }
+                style={isKiosk ? { padding: 8, gap: 8 } : undefined}
               >
                 {showNewProj && (
                   <form
@@ -783,7 +1168,7 @@ export function PartTransferWorkspace({
                     <div style={{ display: "flex", gap: 6, width: "100%" }}>
                       <input
                         className="input"
-                        placeholder={isKiosk ? "Quick bucket name..." : "New project name..."}
+                        placeholder={isKiosk ? "Quick project name..." : "New project name..."}
                         value={newProjName}
                         onChange={(e) => setNewProjName(e.target.value)}
                         autoFocus
@@ -800,165 +1185,125 @@ export function PartTransferWorkspace({
                   </form>
                 )}
 
-                {data.projects.map((proj) => {
-                  const bucketAllocs = data.allocations
-                    .filter((a) => a.project_id === proj.id && a.quantity > 0)
-                    .sort(compareAllocByName);
-                  const totalUnits = bucketAllocs.reduce((sum, a) => sum + a.quantity, 0);
-                  const isExpanded = expandedProjectId === proj.id;
+                {isKiosk
+                  ? data.projects.map((proj) => (
+                      <KioskProjectCard
+                        key={proj.id}
+                        proj={proj}
+                        hasSelectedItem={hasSelectedItem}
+                        isDropTarget={mouseDropTarget === proj.id}
+                        isFlashing={flashedBucketId === proj.id}
+                        onProjectClick={handleKioskProjectClick}
+                        onProjectDragEnter={handleProjectDragEnter}
+                        onProjectDragOver={handleProjectDragOver}
+                        onProjectDragLeave={handleProjectDragLeave}
+                        onProjectDrop={handleProjectDrop}
+                      />
+                    ))
+                  : data.projects.map((proj) => {
+                      const bucketAllocs = wikiAllocationsByProject?.get(proj.id) ?? [];
+                      const totalUnits = bucketAllocs.reduce((sum, a) => sum + a.quantity, 0);
+                      const isExpanded = expandedProjectId === proj.id;
 
-                  return (
-                    <div
-                      key={proj.id}
-                      data-bucket-id={proj.id}
-                      className={`bucket-card ${isKiosk ? "kiosk-bucket-card" : ""} ${
-                        isKiosk && selectedItem ? "ready-target" : ""
-                      } ${dropTarget === proj.id ? "drop-active" : ""} ${
-                        flashedBucketId === proj.id ? "just-updated" : ""
-                      }`}
-                      style={
-                        isKiosk
-                          ? ({
-                              "--bucket-color": proj.color,
-                              "--bucket-bg": /^#[0-9a-fA-F]{6}$/.test(proj.color)
-                                ? `${proj.color}40`
-                                : proj.color,
-                              "--bucket-flash-bg": /^#[0-9a-fA-F]{6}$/.test(proj.color)
-                                ? `${proj.color}80`
-                                : proj.color,
-                            } as React.CSSProperties)
-                          : {
-                              borderLeft: `5px solid ${proj.color}`,
-                              padding: "12px",
+                      return (
+                        <div
+                          key={proj.id}
+                          data-bucket-id={proj.id}
+                          className={`bucket-card ${mouseDropTarget === proj.id ? "drop-active" : ""}`}
+                          style={{
+                            borderLeft: `5px solid ${proj.color}`,
+                            padding: "12px",
+                          }}
+                          onDragEnter={(e) => {
+                            e.preventDefault();
+                            setMouseDropTarget(proj.id);
+                          }}
+                          onDragOver={(e) => handleProjectDragOver(e, proj.id)}
+                          onDragLeave={handleProjectDragLeave}
+                          onDrop={(e) => handleProjectDrop(e, proj.id)}
+                          onClick={() => {
+                            if (selectedItem) {
+                              onAllocate(selectedItem.id, proj.id, selectedQty, sourceLabel);
+                              setSelectedItemId(null);
+                              setSelectedQty(1);
+                            } else {
+                              setExpandedProjectId(isExpanded ? null : proj.id);
                             }
-                      }
-                      onDragEnter={(e) => {
-                        e.preventDefault();
-                        setDropTarget(proj.id);
-                      }}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        e.dataTransfer.dropEffect = "move";
-                        if (dropTarget !== proj.id) setDropTarget(proj.id);
-                      }}
-                      onDragLeave={(e) => {
-                        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                          setDropTarget(null);
-                        }
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        const dtId = e.dataTransfer.getData("text/plain");
-                        handleDropOnProject(proj.id, dtId);
-                      }}
-                      onClick={() => {
-                        if (selectedItem) {
-                          onAllocate(selectedItem.id, proj.id, selectedQty, sourceLabel);
-                          if (selectedItem.quantity > 0) {
-                            triggerBucketFlash(proj.id);
-                          }
-                          setSelectedItemId(null);
-                          setSelectedQty(1);
-                        } else if (!isKiosk) {
-                          setExpandedProjectId(isExpanded ? null : proj.id);
-                        } else {
-                          setCheckInProjId(proj.id);
-                          setKioskTab("checkin");
-                        }
-                      }}
-                    >
-                      <div className="bucket-header">
-                        <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                            {proj.name}
-                          </span>
-                          {proj.is_incomplete && (
-                            <span
-                              className="badge badge-project"
-                              title="Quick-created on Kiosk — complete metadata on Wiki Portal"
-                            >
-                              Incomplete
+                          }}
+                        >
+                          <div className="bucket-header">
+                            <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                              <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                                {proj.name}
+                              </span>
+                              {proj.is_incomplete && (
+                                <span className="badge badge-project">Incomplete</span>
+                              )}
                             </span>
+                            <span className="badge">
+                              {bucketAllocs.length} parts ({totalUnits} units)
+                            </span>
+                          </div>
+
+                          {proj.description && (
+                            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+                              {proj.description}
+                            </div>
                           )}
-                        </span>
-                        {isKiosk && selectedItem && (
-                          <span
-                            style={{
-                              color: proj.color,
-                              fontSize: 15,
-                              fontWeight: 700,
-                              flexShrink: 0,
-                            }}
-                          >
-                            Select
-                          </span>
-                        )}
-                        {!isKiosk && (
-                          <span className="badge">
-                            {bucketAllocs.length} parts ({totalUnits} units)
-                          </span>
-                        )}
-                      </div>
 
-                      {!isKiosk && proj.description && (
-                        <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-                          {proj.description}
-                        </div>
-                      )}
-
-                      {!isKiosk && bucketAllocs.length > 0 && (
-                        <div className="bucket-items">
-                          {(isExpanded ? bucketAllocs : bucketAllocs.slice(0, 4)).map((alloc) => {
-                            const item = itemMap.get(alloc.item_id);
-                            if (!item) return null;
-                            return (
-                              <div
-                                key={alloc.item_id}
-                                className="bucket-item-row"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <span
-                                  style={{
-                                    overflow: "hidden",
-                                    textOverflow: "ellipsis",
-                                    whiteSpace: "nowrap",
-                                    flex: 1,
-                                  }}
-                                >
-                                  {item.name}
-                                </span>
-                                <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                                  <button
-                                    className="btn btn-sm"
-                                    onClick={() => onAllocate(item.id, proj.id, -1, sourceLabel)}
+                          {bucketAllocs.length > 0 && (
+                            <div className="bucket-items">
+                              {(isExpanded ? bucketAllocs : bucketAllocs.slice(0, 4)).map((alloc) => {
+                                const item = itemMap.get(alloc.item_id);
+                                if (!item) return null;
+                                return (
+                                  <div
+                                    key={alloc.item_id}
+                                    className="bucket-item-row"
+                                    onClick={(e) => e.stopPropagation()}
                                   >
-                                    -
-                                  </button>
-                                  <span style={{ minWidth: 22, textAlign: "center", fontWeight: 700 }}>
-                                    {alloc.quantity}
-                                  </span>
-                                  <button
-                                    className="btn btn-sm"
-                                    aria-disabled={item.quantity <= 0}
-                                    style={item.quantity <= 0 ? { opacity: 0.45 } : undefined}
-                                    onClick={() => onAllocate(item.id, proj.id, 1, sourceLabel)}
-                                  >
-                                    +
-                                  </button>
+                                    <span
+                                      style={{
+                                        overflow: "hidden",
+                                        textOverflow: "ellipsis",
+                                        whiteSpace: "nowrap",
+                                        flex: 1,
+                                      }}
+                                    >
+                                      {item.name}
+                                    </span>
+                                    <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                                      <button
+                                        className="btn btn-sm"
+                                        onClick={() => onAllocate(item.id, proj.id, -1, sourceLabel)}
+                                      >
+                                        -
+                                      </button>
+                                      <span style={{ minWidth: 22, textAlign: "center", fontWeight: 700 }}>
+                                        {alloc.quantity}
+                                      </span>
+                                      <button
+                                        className="btn btn-sm"
+                                        aria-disabled={item.quantity <= 0}
+                                        style={item.quantity <= 0 ? { opacity: 0.45 } : undefined}
+                                        onClick={() => onAllocate(item.id, proj.id, 1, sourceLabel)}
+                                      >
+                                        +
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                              {!isExpanded && bucketAllocs.length > 4 && (
+                                <div style={{ fontSize: 11, color: "var(--primary)", fontWeight: 600 }}>
+                                  +{bucketAllocs.length - 4} more (tap to expand)
                                 </div>
-                              </div>
-                            );
-                          })}
-                          {!isExpanded && bucketAllocs.length > 4 && (
-                            <div style={{ fontSize: 11, color: "var(--primary)", fontWeight: 600 }}>
-                              +{bucketAllocs.length - 4} more (tap to expand)
+                              )}
                             </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
+                      );
+                    })}
               </div>
             </div>
           </div>
@@ -1028,30 +1373,11 @@ export function PartTransferWorkspace({
                   return (
                     <div
                       key={alloc.item_id}
-                      className={`item-card ${isCheckInSelected ? "selected" : ""}`}
-                      style={{
-                        cursor: "pointer",
-                        minHeight: 54,
-                        padding: 0,
-                        gap: 0,
-                        alignItems: "stretch",
-                        overflow: "hidden",
-                        flexShrink: 0,
-                      }}
+                      className={`item-card kiosk-result-row ${isCheckInSelected ? "selected" : ""}`}
+                      style={{ cursor: "pointer" }}
                       onClick={() => handleSelectCheckInTap(alloc.item_id, alloc.quantity)}
                     >
-                      <div
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 8,
-                          padding: "10px 10px 10px 12px",
-                          flexWrap: "wrap",
-                        }}
-                      >
+                      <div className="kiosk-result-row-body" style={{ flexWrap: "wrap" }}>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div className="item-title" style={{ fontSize: 16, marginBottom: 0 }}>
                             {item.name}
@@ -1174,28 +1500,25 @@ export function PartTransferWorkspace({
         </div>
       )}
 
-      {touchGhost && (
-        <div
-          className="drag-ghost-rect"
-          style={{
-            transform: `translate3d(${touchGhost.x}px, ${touchGhost.y}px, 0) translate(-50%, -50%)`,
-          }}
-        >
-          <span className="drag-ghost-name">{touchGhost.name}</span>
-          <span className="drag-ghost-qty">&times;{touchGhost.qty}</span>
-        </div>
-      )}
+      {/* Permanently mounted ghost element updated directly via ref + rAF (zero React renders during drag) */}
+      <div ref={ghostElRef} className="drag-ghost-rect" style={{ display: "none" }} aria-hidden="true">
+        <span ref={ghostNameRef} className="drag-ghost-name" />
+        <span ref={ghostQtyRef} className="drag-ghost-qty" />
+      </div>
 
       {photoItem && (
-        <ShelfPhotoModal
-          item={itemMap.get(photoItem.id) ?? photoItem}
-          binTags={data.bin_tags}
-          shelves={data.shelves}
-          storageUnits={data.storage_units}
-          allocations={data.allocations}
-          projects={data.projects}
-          onClose={() => setPhotoItem(null)}
-        />
+        <Suspense fallback={null}>
+          <ShelfPhotoModal
+            item={itemMap.get(photoItem.id) ?? photoItem}
+            binTags={data.bin_tags}
+            shelves={data.shelves}
+            storageUnits={data.storage_units}
+            allocations={data.allocations}
+            projects={data.projects}
+            thumbWidth={isKiosk ? 360 : 560}
+            onClose={() => setPhotoItem(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

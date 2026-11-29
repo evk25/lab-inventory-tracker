@@ -8,7 +8,15 @@ interface Props {
   storageUnits: StorageUnit[];
   allocations?: ProjectAllocation[];
   projects?: ProjectBucket[];
+  thumbWidth?: number;
   onClose: () => void;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const m = /^#([0-9a-fA-F]{6})$/.exec((hex || "").trim());
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
 function toThumbnailUrl(photoUrl: string | null, width = 560): string | null {
@@ -31,6 +39,7 @@ export function ShelfPhotoModal({
   storageUnits,
   allocations = [],
   projects = [],
+  thumbWidth = 560,
   onClose,
 }: Props) {
   const [showFullRes, setShowFullRes] = useState(false);
@@ -39,7 +48,7 @@ export function ShelfPhotoModal({
   const shelf = bin ? shelves.find((s) => s.id === bin.shelf_id) : undefined;
   const unit = shelf ? storageUnits.find((u) => u.id === shelf.storage_unit_id) : undefined;
   const rawPhotoUrl = shelf?.photo_url || unit?.photo_url || null;
-  const displayPhotoUrl = showFullRes ? rawPhotoUrl : toThumbnailUrl(rawPhotoUrl, 560);
+  const displayPhotoUrl = showFullRes ? rawPhotoUrl : toThumbnailUrl(rawPhotoUrl, thumbWidth);
   const siblingBins = shelf ? binTags.filter((b) => b.shelf_id === shelf.id) : [];
 
   const projectMap = new Map(projects.map((p) => [p.id, p]));
@@ -223,7 +232,7 @@ export function ShelfPhotoModal({
             <div className="locate-buckets-list">
               {bucketEntries.map(({ projectId, project, quantity }) => {
                 const color = project?.color ?? "#00a3d2";
-                const tintBg = /^#[0-9a-fA-F]{6}$/.test(color) ? `${color}40` : color;
+                const tintBg = hexToRgba(color, 0.25);
                 return (
                   <div
                     key={projectId}
