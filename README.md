@@ -16,6 +16,7 @@ A visual inventory management system designed for the **Quadrotor Control and Pe
 | [System Workflows](docs/workflow.md) | Step-by-step interactions for the Shelf Kiosk (`/kiosk/`), Wiki Portal (`/portal/`), Running Low, and Movement Journal |
 | [Features Management System](docs/features.md) | Status legend and prioritized roadmap (`Phase 1 MVP`, `Phase 2 v1.0`, `Phase 3 Future`) |
 | [Categories & Import Schema](docs/categories-and-schema.md) | Public part categories, storage hierarchy, and legacy Markdown import mapping |
+| [Mock Outline Wiki Setup & Usage (WIP)](mock-wiki/README.md) | Docker Compose Outline wiki with Discord OAuth2 and embedded Inventory page provisioning |
 
 ---
 

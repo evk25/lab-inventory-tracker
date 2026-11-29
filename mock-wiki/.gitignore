@@ -1,0 +1,2 @@
+# Keep local secrets out of git
+.env
