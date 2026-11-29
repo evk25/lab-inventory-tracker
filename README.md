@@ -16,6 +16,7 @@ A visual inventory management system designed for the **Quadrotor Control and Pe
 | [System Workflows](docs/workflow.md) | Step-by-step interactions for the Shelf Kiosk (`/kiosk/`), Wiki Portal (`/portal/`), Running Low, and Movement Journal |
 | [Features Management System](docs/features.md) | Status legend and prioritized roadmap (`Phase 1 MVP`, `Phase 2 v1.0`, `Phase 3 Future`) |
 | [Categories & Import Schema](docs/categories-and-schema.md) | Public part categories, storage hierarchy, and legacy Markdown import mapping |
+| [Database Backups](docs/backups.md) | 5×/week local backups to `backups/`, SharePoint upload via rclone, and restore steps |
 
 ---
 
@@ -65,9 +66,12 @@ lab-inventory-tracker/
 │   ├── design-overview.md
 │   ├── workflow.md
 │   ├── features.md
-│   └── categories-and-schema.md
+│   ├── categories-and-schema.md
+│   └── backups.md
+├── scripts/                     # DB backup script, cron wrapper & installer
+├── backups/                     # Gitignored local DB backups (created by scripts/run_backup.sh)
 └── confidential/                # Gitignored lab inventory data & shelf photos (local only)
 ```
 
 > [!IMPORTANT]
-> `confidential/`, `.venv/`, `backend/data/`, `frontend/node_modules/`, and `frontend/dist/` are listed in `.gitignore` and are not committed to version control.
+> `confidential/`, `.venv/`, `backend/data/`, `backups/`, `scripts/backup.env`, `frontend/node_modules/`, and `frontend/dist/` are listed in `.gitignore` and are not committed to version control.

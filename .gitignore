@@ -9,3 +9,5 @@ frontend/node_modules/
 frontend/dist/
 .env
 mock-wiki/.env
+backups/
+scripts/backup.env
