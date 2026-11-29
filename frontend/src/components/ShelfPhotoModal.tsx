@@ -75,6 +75,11 @@ export function ShelfPhotoModal({
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontWeight: 700, fontSize: 17 }}>{item.name}</div>
+            {(item.description || item.specs || item.material) && (
+              <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+                {[item.description, item.specs, item.material].filter(Boolean).join(" • ")}
+              </div>
+            )}
             <div className="item-meta" style={{ marginTop: 6 }}>
               <span className="badge badge-home" style={{ fontSize: 12, padding: "3px 9px" }}>
                 Home: {unifiedHomePath}
@@ -82,6 +87,17 @@ export function ShelfPhotoModal({
               <span className={`badge ${item.quantity === 0 ? "badge-low" : ""}`}>
                 Spare: {item.quantity}
               </span>
+              <span className={`badge ${totalCheckedOut > 0 ? "badge-project" : ""}`}>
+                Out: {totalCheckedOut}
+              </span>
+              {(item.tags ?? []).map((tag) => (
+                <span
+                  key={tag}
+                  className={`badge ${/^eagle\s+\d+$/i.test(tag) ? "badge-platform" : ""}`}
+                >
+                  {tag}
+                </span>
+              ))}
             </div>
           </div>
           <button className="btn btn-sm" onClick={onClose}>

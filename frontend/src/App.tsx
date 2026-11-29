@@ -96,11 +96,35 @@ export function App() {
         newAlloc > 0
           ? [...filteredAllocs, { item_id: itemId, project_id: projectId, quantity: newAlloc }]
           : filteredAllocs;
+      let nextFrequency = prev.frequency;
+      if (actualDelta > 0) {
+        const nowStr = new Date().toISOString().replace("T", " ").slice(0, 19);
+        const existingFreq = prev.frequency.find((f) => f.item_id === itemId);
+        const updatedFreq = existingFreq
+          ? {
+              ...existingFreq,
+              checkout_count: existingFreq.checkout_count + 1,
+              units_moved: existingFreq.units_moved + moveQty,
+              last_used_at: nowStr,
+            }
+          : {
+              item_id: itemId,
+              checkout_count: 1,
+              units_moved: moveQty,
+              is_pinned: false,
+              last_used_at: nowStr,
+            };
+        nextFrequency = [
+          ...prev.frequency.filter((f) => f.item_id !== itemId),
+          updatedFreq,
+        ];
+      }
       return {
         ...prev,
         items: prev.items.map((i) => (i.id === itemId ? { ...i, quantity: newStock } : i)),
         allocations: nextAllocs,
         journal: [optimisticEntry, ...prev.journal],
+        frequency: nextFrequency,
       };
     });
 
@@ -151,10 +175,27 @@ export function App() {
         newAlloc > 0
           ? [...filtered, { item_id: itemId, project_id: projectId, quantity: newAlloc }]
           : filtered;
+      const nowStr = new Date().toISOString().replace("T", " ").slice(0, 19);
+      const existingFreq = prev.frequency.find((f) => f.item_id === itemId);
+      const updatedFreq = existingFreq
+        ? {
+            ...existingFreq,
+            checkout_count: existingFreq.checkout_count + 1,
+            units_moved: existingFreq.units_moved + consumeQty,
+            last_used_at: nowStr,
+          }
+        : {
+            item_id: itemId,
+            checkout_count: 1,
+            units_moved: consumeQty,
+            is_pinned: false,
+            last_used_at: nowStr,
+          };
       return {
         ...prev,
         allocations: nextAllocs,
         journal: [optimisticEntry, ...prev.journal],
+        frequency: [...prev.frequency.filter((f) => f.item_id !== itemId), updatedFreq],
       };
     });
 
@@ -191,6 +232,7 @@ export function App() {
     payload: {
       name: string;
       category: string;
+      tags: string[];
       description: string;
       specs: string;
       material: string;
@@ -228,6 +270,7 @@ export function App() {
   const handleCreateItem = async (payload: {
     name: string;
     category: string;
+    tags: string[];
     description: string;
     specs: string;
     material: string;
@@ -343,6 +386,27 @@ export function App() {
     setToast({ message: `Added "${storage_unit.name}" to Lab Floorplan` });
   };
 
+  const handleTogglePinFrequent = async (itemId: string, isPinned: boolean) => {
+    const itemName = data?.items.find((i) => i.id === itemId)?.name ?? "Item";
+    const res = await fetch(`/api/frequency/${itemId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_pinned: isPinned }),
+    });
+    if (!res.ok) return;
+    const { frequency } = await res.json();
+    setData((prev) => {
+      if (!prev) return prev;
+      const others = prev.frequency.filter((f) => f.item_id !== itemId);
+      const next =
+        frequency.is_pinned || frequency.checkout_count > 0 ? [...others, frequency] : others;
+      return { ...prev, frequency: next };
+    });
+    setToast({
+      message: isPinned ? `Pinned "${itemName}" to Freq.` : `Unpinned "${itemName}" from Freq.`,
+    });
+  };
+
   if (error) {
     return (
       <div style={{ padding: 32, color: "var(--danger)" }}>
@@ -378,6 +442,7 @@ export function App() {
           onCreateProject={handleCreateProject}
           onUpdateProject={handleUpdateProject}
           onDeleteProject={handleDeleteProject}
+          onTogglePinFrequent={handleTogglePinFrequent}
           onNotify={(message) => setToast({ message })}
           onSwitchMode={switchMode}
         />

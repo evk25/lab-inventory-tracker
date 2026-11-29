@@ -1,7 +1,8 @@
+import json
 import re
 import uuid
 from pathlib import Path
-from db import get_conn, init_db
+from db import get_conn, infer_default_tags, init_db, load_tag_schema, seed_initial_frequency
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 CONFIDENTIAL_MD = ROOT_DIR / "confidential" / "spare-parts-inventory.md"
@@ -43,6 +44,7 @@ def seed_database(force: bool = False) -> dict:
 
     with conn:
         conn.execute("DELETE FROM journal")
+        conn.execute("DELETE FROM item_frequency")
         conn.execute("DELETE FROM project_allocations")
         conn.execute("DELETE FROM items")
         conn.execute("DELETE FROM bin_tags")
@@ -131,6 +133,7 @@ def seed_database(force: bool = False) -> dict:
         shelf_map: dict[str, str] = {}
         bin_map: dict[tuple[str, str], str] = {}
         item_count = 0
+        tag_schema = load_tag_schema()
 
         def map_unit_id(loc_text: str, cat: str) -> str:
             t = f"{loc_text} {cat}".lower()
@@ -252,17 +255,19 @@ def seed_database(force: bool = False) -> dict:
 
                 item_id = f"item-{uuid.uuid4().hex[:10]}"
                 restock_total = max(qty, 1)
+                inferred_tags = infer_default_tags(category, name, specs, material, schema=tag_schema)
                 conn.execute(
                     """INSERT INTO items (
-                        id, name, category, specs, material, quantity, quantity_note,
+                        id, name, category, tags, specs, material, quantity, quantity_note,
                         min_quantity, last_restock_total, last_restock_amount,
                         home_bin_tag_id, home_location_label,
                         purchased_at, last_stocked_at, added_by, purchase_url, cad_url, slicer_url
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         item_id,
                         name,
                         category,
+                        json.dumps(inferred_tags),
                         specs,
                         material,
                         qty,
@@ -286,6 +291,7 @@ def seed_database(force: bool = False) -> dict:
             "INSERT INTO journal (item_id, item_name, action, source, from_location, to_location, quantity) VALUES (?, ?, ?, ?, ?, ?, ?)",
             ("system", f"{item_count} parts imported", "IMPORT", "Import", "spare-parts-inventory.md", "Home Bins", item_count),
         )
+        seed_initial_frequency(conn)
 
     conn.close()
     return {"status": "seeded", "items": item_count}

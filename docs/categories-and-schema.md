@@ -4,7 +4,40 @@ This document defines the public taxonomy and data schema used by the **Quadroto
 
 ---
 
-## Public Part Categories
+## Configurable Tag Schema (`backend/tags_schema.json`)
+
+Items are organized with **multi-tag assignment** (`ITEM.tags: string[]`) instead of a single rigid category. The default tag taxonomy lives in [`backend/tags_schema.json`](../backend/tags_schema.json) and is served to both the Kiosk and Desktop Portal via `GET /api/tags/schema` (and `GET /api/bootstrap`).
+
+Edit `backend/tags_schema.json` to add, rename, or reorganize tag groups without modifying application code:
+
+| Group ID | Label | Tags |
+| --- | --- | --- |
+| `subsystem` | **Subsystem & Type** | `Propulsion`, `Motors`, `Propellers`, `Avionics`, `Power & Batteries`, `Perception`, `Cameras & Sensors`, `Compute`, `NVIDIA Jetson`, `Airframe`, `Drone Frames`, `Hardware & Fasteners`, `3D Printing`, `Filament`, `3D Prints`, `Consumables`, `Tools & Bench`, `Miscellaneous` |
+| `platform` | **Platform** | `Eagle 1` through `Eagle 16` |
+| `attributes` | **Attributes** | `Electronics`, `Mechanical`, `Flight Spares`, `High-Wear`, `Carbon Fiber`, `TPU`, `PETG`, `ASA`, `PLA` |
+
+- Custom tags added via the Desktop Portal's **Tag Picker** are persisted per item and automatically appear in filter bars.
+- Legacy `ITEM.category` is preserved as the primary fallback tag for backwards compatibility with legacy Markdown imports (`category_default_tags` in `backend/tags_schema.json`).
+
+---
+
+## Frequent / Popular Items (`item_frequency` / `Freq.`)
+
+Popular, high-turnover parts (e.g., common propellers, motors, M3 fasteners, batteries) are tracked in the SQLite `item_frequency` table:
+
+| Column | Purpose |
+| --- | --- |
+| `item_id` | Foreign key to `items.id` |
+| `checkout_count` | Number of `CHECK_OUT` / `CONSUMED` events |
+| `units_moved` | Cumulative units checked out or discarded |
+| `is_pinned` | Manual pin (`★`) toggled via `PATCH /api/frequency/{item_id}` (or seeded from `frequent_seed_keywords` in `tags_schema.json`) |
+| `last_used_at` | UTC timestamp of most recent usage |
+
+Both the Kiosk (`★ Freq.` filter toggle) and Desktop Portal (dedicated **`★ Freq.`** tab) rank items by `is_pinned DESC, units_moved DESC, checkout_count DESC`.
+
+---
+
+## Legacy Public Part Categories (Import Mapping)
 
 | Category | Subcategories / Scope |
 | --- | --- |

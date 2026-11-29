@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "description": "Configurable multi-tag schema and frequency seed rules for Lab Inventory Tracker.",
+  "groups": [
+    {
+      "id": "subsystem",
+      "label": "Subsystem & Type",
+      "tags": [
+        "Propulsion",
+        "Motors",
+        "Propellers",
+        "Avionics",
+        "Power & Batteries",
+        "Perception",
+        "Cameras & Sensors",
+        "Compute",
+        "NVIDIA Jetson",
+        "Airframe",
+        "Drone Frames",
+        "Hardware & Fasteners",
+        "3D Printing",
+        "Filament",
+        "3D Prints",
+        "Consumables",
+        "Tools & Bench",
+        "Miscellaneous"
+      ]
+    },
+    {
+      "id": "platform",
+      "label": "Platform",
+      "tags": [
+        "Eagle 1",
+        "Eagle 2",
+        "Eagle 3",
+        "Eagle 4",
+        "Eagle 5",
+        "Eagle 6",
+        "Eagle 7",
+        "Eagle 8",
+        "Eagle 9",
+        "Eagle 10",
+        "Eagle 11",
+        "Eagle 12",
+        "Eagle 13",
+        "Eagle 14",
+        "Eagle 15",
+        "Eagle 16"
+      ]
+    },
+    {
+      "id": "attributes",
+      "label": "Attributes",
+      "tags": [
+        "Electronics",
+        "Mechanical",
+        "Flight Spares",
+        "High-Wear",
+        "Carbon Fiber",
+        "TPU",
+        "PETG",
+        "ASA",
+        "PLA"
+      ]
+    }
+  ],
+  "category_default_tags": {
+    "Motors": ["Motors", "Propulsion", "Electronics", "Flight Spares", "High-Wear"],
+    "Propellers": ["Propellers", "Propulsion", "Mechanical", "Flight Spares", "High-Wear"],
+    "Avionics": ["Avionics", "Electronics", "Flight Spares"],
+    "Batteries": ["Power & Batteries", "Electronics", "Flight Spares", "High-Wear"],
+    "Cameras / Sensors": ["Cameras & Sensors", "Perception", "Electronics"],
+    "Cameras & Sensors": ["Cameras & Sensors", "Perception", "Electronics"],
+    "NVIDIA Jetson": ["NVIDIA Jetson", "Compute", "Perception", "Electronics"],
+    "Drone Frames": ["Drone Frames", "Airframe", "Mechanical", "Carbon Fiber"],
+    "Hardware & Fasteners": ["Hardware & Fasteners", "Mechanical", "Consumables"],
+    "3D Printing": ["3D Printing", "Mechanical"],
+    "Miscellaneous": ["Miscellaneous", "Tools & Bench"]
+  },
+  "frequent_seed_keywords": [
+    "prop",
+    "motor",
+    "m3",
+    "lipo",
+    "battery",
+    "tpu",
+    "hot glue"
+  ]
+}

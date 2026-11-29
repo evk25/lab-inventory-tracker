@@ -46,6 +46,7 @@ export interface Item {
   id: string;
   name: string;
   category: string;
+  tags: string[];
   description: string;
   specs: string;
   material: string;
@@ -62,6 +63,28 @@ export interface Item {
   purchase_url: string;
   cad_url: string;
   slicer_url: string;
+}
+
+export interface TagGroup {
+  id: string;
+  label: string;
+  tags: string[];
+}
+
+export interface TagSchema {
+  version: number;
+  description?: string;
+  groups: TagGroup[];
+  category_default_tags?: Record<string, string[]>;
+  frequent_seed_keywords?: string[];
+}
+
+export interface ItemFrequency {
+  item_id: string;
+  checkout_count: number;
+  units_moved: number;
+  is_pinned: boolean;
+  last_used_at: string;
 }
 
 export interface JournalEntry {
@@ -84,4 +107,6 @@ export interface BootstrapData {
   shelves: Shelf[];
   bin_tags: BinTag[];
   journal: JournalEntry[];
+  frequency: ItemFrequency[];
+  tag_schema: TagSchema;
 }

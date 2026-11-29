@@ -1,7 +1,8 @@
 import base64
+import json
 import random
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -12,7 +13,15 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 from pydantic import BaseModel
 
-from db import THUMBS_DIR, UPLOADS_DIR, get_conn, init_db
+from db import (
+    THUMBS_DIR,
+    UPLOADS_DIR,
+    get_conn,
+    infer_default_tags,
+    init_db,
+    load_tag_schema,
+    normalize_tags,
+)
 from seed import seed_database
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -44,7 +53,8 @@ class AllocatePayload(BaseModel):
 
 class CreateItemPayload(BaseModel):
     name: str
-    category: str
+    category: str = "Miscellaneous"
+    tags: Optional[list[str]] = None
     description: str = ""
     specs: str = ""
     material: str = ""
@@ -63,6 +73,7 @@ class CreateItemPayload(BaseModel):
 class UpdateItemPayload(BaseModel):
     name: Optional[str] = None
     category: Optional[str] = None
+    tags: Optional[list[str]] = None
     description: Optional[str] = None
     specs: Optional[str] = None
     material: Optional[str] = None
@@ -77,6 +88,10 @@ class UpdateItemPayload(BaseModel):
     slicer_url: Optional[str] = None
     is_restock: bool = False
     source: str = "Wiki (not connected)"
+
+
+class UpdateFrequencyPayload(BaseModel):
+    is_pinned: bool
 
 
 BUCKET_HUE_PALETTE = (
@@ -155,10 +170,71 @@ def serialize_project(row) -> dict:
     return d
 
 
+def serialize_item(row) -> dict:
+    d = dict(row)
+    raw_tags = d.get("tags")
+    if isinstance(raw_tags, list):
+        d["tags"] = normalize_tags(raw_tags)
+    elif isinstance(raw_tags, str) and raw_tags.strip():
+        try:
+            parsed = json.loads(raw_tags)
+            d["tags"] = normalize_tags(parsed if isinstance(parsed, list) else [])
+        except json.JSONDecodeError:
+            d["tags"] = []
+    else:
+        d["tags"] = []
+    return d
+
+
+def serialize_frequency(row) -> dict:
+    d = dict(row)
+    d["is_pinned"] = bool(d.get("is_pinned", 0))
+    return d
+
+
+def record_item_usage(conn, item_id: str, units: int) -> None:
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute(
+        """INSERT INTO item_frequency (item_id, checkout_count, units_moved, is_pinned, last_used_at)
+           VALUES (?, 1, ?, 0, ?)
+           ON CONFLICT(item_id) DO UPDATE SET
+             checkout_count = checkout_count + 1,
+             units_moved = units_moved + excluded.units_moved,
+             last_used_at = excluded.last_used_at""",
+        (item_id, max(units, 1), now_str),
+    )
+
+
+@app.get("/api/tags/schema")
+def get_tag_schema():
+    return load_tag_schema()
+
+
+@app.patch("/api/frequency/{item_id}")
+def update_frequency(item_id: str, payload: UpdateFrequencyPayload):
+    conn = get_conn()
+    item = conn.execute("SELECT id FROM items WHERE id = ?", (item_id,)).fetchone()
+    if not item:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Item not found")
+    with conn:
+        conn.execute(
+            """INSERT INTO item_frequency (item_id, checkout_count, units_moved, is_pinned, last_used_at)
+               VALUES (?, 0, 0, ?, '')
+               ON CONFLICT(item_id) DO UPDATE SET is_pinned = excluded.is_pinned""",
+            (item_id, 1 if payload.is_pinned else 0),
+        )
+    freq = serialize_frequency(
+        conn.execute("SELECT * FROM item_frequency WHERE item_id = ?", (item_id,)).fetchone()
+    )
+    conn.close()
+    return {"frequency": freq}
+
+
 @app.get("/api/bootstrap")
 def bootstrap():
     conn = get_conn()
-    items = [dict(r) for r in conn.execute("SELECT * FROM items ORDER BY category, name").fetchall()]
+    items = [serialize_item(r) for r in conn.execute("SELECT * FROM items ORDER BY name").fetchall()]
     allocations = [
         dict(r)
         for r in conn.execute(
@@ -170,6 +246,14 @@ def bootstrap():
     shelves = [dict(r) for r in conn.execute("SELECT * FROM shelves ORDER BY label").fetchall()]
     bin_tags = [dict(r) for r in conn.execute("SELECT * FROM bin_tags ORDER BY label").fetchall()]
     journal = [dict(r) for r in conn.execute("SELECT * FROM journal ORDER BY id DESC LIMIT 300").fetchall()]
+    frequency = [
+        serialize_frequency(r)
+        for r in conn.execute(
+            """SELECT * FROM item_frequency
+               WHERE is_pinned = 1 OR checkout_count > 0
+               ORDER BY is_pinned DESC, units_moved DESC, checkout_count DESC"""
+        ).fetchall()
+    ]
     conn.close()
     return {
         "items": items,
@@ -179,6 +263,8 @@ def bootstrap():
         "shelves": shelves,
         "bin_tags": bin_tags,
         "journal": journal,
+        "frequency": frequency,
+        "tag_schema": load_tag_schema(),
     }
 
 
@@ -246,14 +332,18 @@ def allocate_item(item_id: str, payload: AllocatePayload):
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (item_id, item["name"], action, payload.source, from_loc, to_loc, move_qty),
         )
+        if action == "CHECK_OUT":
+            record_item_usage(conn, item_id, move_qty)
 
-    updated_item = dict(conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone())
+    updated_item = serialize_item(conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone())
     latest_journal = dict(conn.execute("SELECT * FROM journal ORDER BY id DESC LIMIT 1").fetchone())
+    freq_row = conn.execute("SELECT * FROM item_frequency WHERE item_id = ?", (item_id,)).fetchone()
     conn.close()
     return {
         "item": updated_item,
         "allocation": {"item_id": item_id, "project_id": payload.project_id, "quantity": new_alloc},
         "journal_entry": latest_journal,
+        "frequency": serialize_frequency(freq_row) if freq_row else None,
     }
 
 
@@ -262,18 +352,25 @@ def create_item(payload: CreateItemPayload):
     conn = get_conn()
     item_id = f"item-{uuid.uuid4().hex[:10]}"
     restock_total = max(payload.quantity, 1)
+    tags = (
+        normalize_tags(payload.tags)
+        if payload.tags is not None
+        else infer_default_tags(payload.category, payload.name, payload.specs, payload.material)
+    )
+    primary_category = payload.category.strip() if payload.category and payload.category.strip() else (tags[0] if tags else "Miscellaneous")
     with conn:
         conn.execute(
             """INSERT INTO items (
-                id, name, category, description, specs, material, quantity, min_quantity,
+                id, name, category, tags, description, specs, material, quantity, min_quantity,
                 last_restock_total, last_restock_amount,
                 home_bin_tag_id, home_location_label,
                 purchased_at, last_stocked_at, added_by, purchase_url, cad_url, slicer_url
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 item_id,
                 payload.name,
-                payload.category,
+                primary_category,
+                json.dumps(tags),
                 payload.description,
                 payload.specs,
                 payload.material,
@@ -304,7 +401,7 @@ def create_item(payload: CreateItemPayload):
                 payload.quantity,
             ),
         )
-    created = dict(conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone())
+    created = serialize_item(conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone())
     latest_journal = dict(conn.execute("SELECT * FROM journal ORDER BY id DESC LIMIT 1").fetchone())
     conn.close()
     return {"item": created, "journal_entry": latest_journal}
@@ -339,6 +436,11 @@ def update_item(item_id: str, payload: UpdateItemPayload):
         val = getattr(payload, field)
         if val is not None:
             updates[field] = val
+    if payload.tags is not None:
+        cleaned_tags = normalize_tags(payload.tags)
+        updates["tags"] = json.dumps(cleaned_tags)
+        if "category" not in updates and cleaned_tags:
+            updates["category"] = cleaned_tags[0]
 
     journal_entry = None
     if payload.quantity is not None and payload.quantity != item["quantity"]:
@@ -389,7 +491,7 @@ def update_item(item_id: str, payload: UpdateItemPayload):
             )
         journal_entry = dict(conn.execute("SELECT * FROM journal ORDER BY id DESC LIMIT 1").fetchone())
 
-    updated = dict(conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone())
+    updated = serialize_item(conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone())
     conn.close()
     return {"item": updated, "journal_entry": journal_entry}
 
@@ -473,9 +575,17 @@ def consume_item(item_id: str, payload: ConsumePayload):
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (item_id, item["name"], "CONSUMED", payload.source, f"Project: {proj['name']}", "Consumed / Destroyed", consume_qty),
         )
+        record_item_usage(conn, item_id, consume_qty)
     latest_journal = dict(conn.execute("SELECT * FROM journal ORDER BY id DESC LIMIT 1").fetchone())
+    freq_row = conn.execute("SELECT * FROM item_frequency WHERE item_id = ?", (item_id,)).fetchone()
     conn.close()
-    return {"item_id": item_id, "project_id": payload.project_id, "remaining_alloc": new_alloc, "journal_entry": latest_journal}
+    return {
+        "item_id": item_id,
+        "project_id": payload.project_id,
+        "remaining_alloc": new_alloc,
+        "journal_entry": latest_journal,
+        "frequency": serialize_frequency(freq_row) if freq_row else None,
+    }
 
 
 @app.delete("/api/projects/{project_id}")
@@ -529,7 +639,7 @@ def delete_project(project_id: str, mode: str = "return", source: str = "Wiki (n
                 dict(conn.execute("SELECT * FROM journal ORDER BY id DESC LIMIT 1").fetchone())
             )
             updated_items.append(
-                dict(conn.execute("SELECT * FROM items WHERE id = ?", (a["item_id"],)).fetchone())
+                serialize_item(conn.execute("SELECT * FROM items WHERE id = ?", (a["item_id"],)).fetchone())
             )
 
         conn.execute("DELETE FROM project_allocations WHERE project_id = ?", (project_id,))

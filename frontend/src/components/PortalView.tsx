@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
-import type { BootstrapData, Item, ProjectBucket } from "../types";
+import type { BootstrapData, Item, ItemFrequency, ProjectBucket } from "../types";
 import { FullscreenButton } from "./FullscreenButton";
 import { PartTransferWorkspace } from "./PartTransferWorkspace";
 import { ShelfPhotoModal } from "./ShelfPhotoModal";
+import { TagFilterBar } from "./TagFilterBar";
+import { TagPicker } from "./TagPicker";
 
 interface Props {
   data: BootstrapData;
@@ -14,6 +16,7 @@ interface Props {
     payload: {
       name: string;
       category: string;
+      tags: string[];
       description: string;
       specs: string;
       material: string;
@@ -32,6 +35,7 @@ interface Props {
   onCreateItem: (payload: {
     name: string;
     category: string;
+    tags: string[];
     description: string;
     specs: string;
     material: string;
@@ -57,6 +61,7 @@ interface Props {
     payload: { name?: string; description?: string; owner?: string; members?: string; is_incomplete?: boolean }
   ) => void;
   onDeleteProject: (projectId: string, mode: "return" | "consume") => void;
+  onTogglePinFrequent: (itemId: string, isPinned: boolean) => void;
   onNotify?: (message: string) => void;
   onSwitchMode: (mode: "kiosk" | "portal") => void;
 }
@@ -73,12 +78,16 @@ export function PortalView({
   onCreateProject,
   onUpdateProject,
   onDeleteProject,
+  onTogglePinFrequent,
   onNotify,
   onSwitchMode,
 }: Props) {
-  const [tab, setTab] = useState<"quick_move" | "catalog" | "running_low" | "visual" | "projects" | "journal">("catalog");
+  const [tab, setTab] = useState<"quick_move" | "catalog" | "freq" | "running_low" | "visual" | "projects" | "journal">("catalog");
   const [query, setQuery] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("All");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [tagMatchMode, setTagMatchMode] = useState<"all" | "any">("all");
+  const [freqOnly, setFreqOnly] = useState(false);
+  const [pinPickerId, setPinPickerId] = useState("");
   const [journalQuery, setJournalQuery] = useState("");
   const [selectedUnitId, setSelectedUnitId] = useState<string>(data.storage_units[0]?.id ?? "");
   const [selectedShelfId, setSelectedShelfId] = useState<string>("");
@@ -88,6 +97,7 @@ export function PortalView({
   const [modifyForm, setModifyForm] = useState({
     name: "",
     category: "",
+    tags: [] as string[],
     description: "",
     specs: "",
     material: "",
@@ -115,6 +125,7 @@ export function PortalView({
   const [form, setForm] = useState({
     name: "",
     category: "Hardware & Fasteners",
+    tags: ["Hardware & Fasteners", "Mechanical"] as string[],
     description: "",
     specs: "",
     material: "",
@@ -145,6 +156,7 @@ export function PortalView({
     setModifyForm({
       name: item.name,
       category: item.category,
+      tags: item.tags ? [...item.tags] : [],
       description: item.description || "",
       specs: item.specs || "",
       material: item.material || "",
@@ -161,10 +173,25 @@ export function PortalView({
     });
   };
 
-  const categories = useMemo(() => {
-    const set = new Set(data.items.map((i) => i.category));
-    return ["All", ...Array.from(set)];
-  }, [data.items]);
+  const freqMap = useMemo(() => {
+    const m = new Map<string, ItemFrequency>();
+    (data.frequency ?? []).forEach((f) => m.set(f.item_id, f));
+    return m;
+  }, [data.frequency]);
+
+  const platformTagSet = useMemo(() => {
+    const platGroup = (data.tag_schema?.groups ?? []).find((g) => g.id === "platform");
+    return new Set((platGroup?.tags ?? []).map((t) => t.toLowerCase()));
+  }, [data.tag_schema]);
+
+  const handleToggleTag = (tag: string) => {
+    const key = tag.toLowerCase();
+    setSelectedTags((prev) =>
+      prev.some((t) => t.toLowerCase() === key)
+        ? prev.filter((t) => t.toLowerCase() !== key)
+        : [...prev, tag]
+    );
+  };
 
   const projectMap = useMemo(() => {
     const m = new Map<string, ProjectBucket>();
@@ -191,19 +218,60 @@ export function PortalView({
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return data.items.filter((i) => {
-      if (categoryFilter !== "All" && i.category !== categoryFilter) return false;
+    const selLower = selectedTags.map((t) => t.toLowerCase());
+    const matched = data.items.filter((i) => {
+      if (freqOnly) {
+        const f = freqMap.get(i.id);
+        if (!f || (!f.is_pinned && f.checkout_count <= 0)) return false;
+      }
+      if (selLower.length > 0) {
+        const itemTagsLower = new Set((i.tags ?? []).map((t) => t.toLowerCase()));
+        if (i.category) itemTagsLower.add(i.category.toLowerCase());
+        const ok =
+          tagMatchMode === "all"
+            ? selLower.every((t) => itemTagsLower.has(t))
+            : selLower.some((t) => itemTagsLower.has(t));
+        if (!ok) return false;
+      }
       if (!q) return true;
       return (
         i.name.toLowerCase().includes(q) ||
         i.category.toLowerCase().includes(q) ||
+        (i.tags ?? []).some((t) => t.toLowerCase().includes(q)) ||
         (i.description || "").toLowerCase().includes(q) ||
         i.home_location_label.toLowerCase().includes(q) ||
         i.added_by.toLowerCase().includes(q) ||
         i.material.toLowerCase().includes(q)
       );
     });
-  }, [data.items, query, categoryFilter]);
+    if (freqOnly) {
+      return [...matched].sort((a, b) => {
+        const fa = freqMap.get(a.id);
+        const fb = freqMap.get(b.id);
+        const pinDiff = Number(Boolean(fb?.is_pinned)) - Number(Boolean(fa?.is_pinned));
+        if (pinDiff !== 0) return pinDiff;
+        const unitDiff = (fb?.units_moved ?? 0) - (fa?.units_moved ?? 0);
+        if (unitDiff !== 0) return unitDiff;
+        return (fb?.checkout_count ?? 0) - (fa?.checkout_count ?? 0);
+      });
+    }
+    return matched;
+  }, [data.items, query, selectedTags, tagMatchMode, freqOnly, freqMap]);
+
+  const frequentRows = useMemo(() => {
+    return (data.frequency ?? [])
+      .map((f) => ({ freq: f, item: itemMap.get(f.item_id) }))
+      .filter((entry): entry is { freq: ItemFrequency; item: Item } => Boolean(entry.item))
+      .sort((a, b) => {
+        const pinDiff = Number(b.freq.is_pinned) - Number(a.freq.is_pinned);
+        if (pinDiff !== 0) return pinDiff;
+        const unitDiff = b.freq.units_moved - a.freq.units_moved;
+        if (unitDiff !== 0) return unitDiff;
+        const cntDiff = b.freq.checkout_count - a.freq.checkout_count;
+        if (cntDiff !== 0) return cntDiff;
+        return a.item.name.localeCompare(b.item.name, undefined, { sensitivity: "base", numeric: true });
+      });
+  }, [data.frequency, itemMap]);
 
   // Running Low: sort by lowest remaining % = quantity / max(last_restock_total, 1)
   const runningLowItems = useMemo(() => {
@@ -257,6 +325,9 @@ export function PortalView({
         <button className={`tab-btn ${tab === "catalog" ? "active" : ""}`} onClick={() => setTab("catalog")}>
           Spare Inventory ({data.items.length})
         </button>
+        <button className={`tab-btn ${tab === "freq" ? "active" : ""}`} onClick={() => setTab("freq")}>
+          ★ Freq. ({frequentRows.length})
+        </button>
         <button className={`tab-btn ${tab === "quick_move" ? "active" : ""}`} onClick={() => setTab("quick_move")}>
           Quick Move (Kiosk View)
         </button>
@@ -291,35 +362,53 @@ export function PortalView({
       {tab !== "quick_move" && (
       <div className="portal-body">
         {tab === "catalog" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <input
                 className="input"
                 style={{ flex: 1, minWidth: 220 }}
-                placeholder="Search items, bins, materials, added by..."
+                placeholder="Search items, tags, platforms (Eagle 1–16), bins, materials..."
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
-              <select
-                className="input"
-                style={{ width: "auto" }}
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-              >
-                {categories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              {(query || selectedTags.length > 0 || freqOnly) && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setQuery("");
+                    setSelectedTags([]);
+                    setFreqOnly(false);
+                  }}
+                >
+                  Reset Filters
+                </button>
+              )}
             </div>
+
+            <TagFilterBar
+              tagSchema={data.tag_schema}
+              items={data.items}
+              selectedTags={selectedTags}
+              onToggleTag={handleToggleTag}
+              onClearAll={() => {
+                setSelectedTags([]);
+                setFreqOnly(false);
+              }}
+              matchMode={tagMatchMode}
+              onChangeMatchMode={setTagMatchMode}
+              freqOnly={freqOnly}
+              onToggleFreqOnly={() => setFreqOnly((v) => !v)}
+              freqCount={frequentRows.length}
+              variant="portal"
+            />
 
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
                     <th>Item</th>
-                    <th>Category</th>
+                    <th>Tags</th>
                     <th>Spare Qty</th>
                     <th>Home Bin</th>
                     <th>Checked Out</th>
@@ -331,10 +420,18 @@ export function PortalView({
                   {filteredItems.map((item) => {
                     const allocs = allocationsByItem.get(item.id) ?? [];
                     const totalOut = allocs.reduce((s, a) => s + a.quantity, 0);
+                    const freq = freqMap.get(item.id);
                     return (
                       <tr key={item.id}>
                         <td>
-                          <div style={{ fontWeight: 600 }}>{item.name}</div>
+                          <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
+                            {freq?.is_pinned && (
+                              <span style={{ color: "#d97706" }} title="Pinned to Freq.">
+                                ★
+                              </span>
+                            )}
+                            <span>{item.name}</span>
+                          </div>
                           {item.description && (
                             <div style={{ fontSize: 12, color: "var(--text)", marginTop: 2 }}>
                               {item.description}
@@ -347,7 +444,22 @@ export function PortalView({
                           )}
                         </td>
                         <td>
-                          <span className="badge">{item.category}</span>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, maxWidth: 260 }}>
+                            {(item.tags?.length ? item.tags : [item.category]).map((tag) => (
+                              <button
+                                key={tag}
+                                type="button"
+                                className={`badge ${
+                                  platformTagSet.has(tag.toLowerCase()) ? "badge-platform" : ""
+                                }`}
+                                style={{ cursor: "pointer" }}
+                                title={`Filter by "${tag}"`}
+                                onClick={() => handleToggleTag(tag)}
+                              >
+                                {tag}
+                              </button>
+                            ))}
+                          </div>
                         </td>
                         <td>
                           <span className={`badge ${item.quantity === 0 ? "badge-low" : ""}`}>
@@ -394,16 +506,166 @@ export function PortalView({
                           </div>
                         </td>
                         <td>
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={
+                                freq?.is_pinned
+                                  ? { borderColor: "#fde68a", background: "var(--warn-soft)", color: "#b45309" }
+                                  : undefined
+                              }
+                              title={freq?.is_pinned ? "Unpin from Freq." : "Pin to Freq."}
+                              onClick={() => onTogglePinFrequent(item.id, !freq?.is_pinned)}
+                            >
+                              {freq?.is_pinned ? "★" : "☆"}
+                            </button>
+                            <button
+                              className="btn btn-sm"
+                              onClick={() => openModifyModal(item)}
+                            >
+                              Modify
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === "freq" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+                flexWrap: "wrap",
+              }}
+            >
+              <div style={{ fontSize: 13, color: "var(--muted)" }}>
+                Popular &amp; frequently checked-out items (pinned staples + live checkout usage). Also accessible via <strong>★ Freq.</strong> on the Kiosk.
+              </div>
+              <form
+                style={{ display: "flex", gap: 6, alignItems: "center" }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!pinPickerId) return;
+                  onTogglePinFrequent(pinPickerId, true);
+                  setPinPickerId("");
+                }}
+              >
+                <select
+                  className="input"
+                  style={{ width: "auto", minWidth: 220, padding: "6px 10px", fontSize: 13 }}
+                  value={pinPickerId}
+                  onChange={(e) => setPinPickerId(e.target.value)}
+                >
+                  <option value="">Pin an item to Freq...</option>
+                  {data.items
+                    .filter((i) => !freqMap.get(i.id)?.is_pinned)
+                    .map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.name} (Qty: {i.quantity})
+                      </option>
+                    ))}
+                </select>
+                <button className="btn btn-primary btn-sm" type="submit" disabled={!pinPickerId}>
+                  + Pin to Freq.
+                </button>
+              </form>
+            </div>
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Item</th>
+                    <th>Tags</th>
+                    <th>Spare Qty</th>
+                    <th>Home Bin</th>
+                    <th>Checkouts</th>
+                    <th>Units Moved</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {frequentRows.map(({ freq, item }, idx) => (
+                    <tr key={item.id}>
+                      <td style={{ fontWeight: 700, color: "var(--muted)" }}>{idx + 1}</td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{item.name}</div>
+                        {item.description && (
+                          <div style={{ fontSize: 12, color: "var(--muted)" }}>{item.description}</div>
+                        )}
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 4, maxWidth: 240 }}>
+                          {(item.tags?.length ? item.tags : [item.category]).map((tag) => (
+                            <span
+                              key={tag}
+                              className={`badge ${
+                                platformTagSet.has(tag.toLowerCase()) ? "badge-platform" : ""
+                              }`}
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td>
+                        <span className={`badge ${item.quantity === 0 ? "badge-low" : ""}`}>
+                          {item.quantity}
+                        </span>
+                      </td>
+                      <td>
+                        <button className="btn btn-sm" onClick={() => setPhotoItem(item)}>
+                          {item.home_location_label || "Locate"}
+                        </button>
+                      </td>
+                      <td style={{ fontWeight: 600 }}>{freq.checkout_count}</td>
+                      <td style={{ fontWeight: 600 }}>{freq.units_moved}</td>
+                      <td>
+                        {freq.is_pinned ? (
+                          <span className="badge badge-project">★ Pinned</span>
+                        ) : (
+                          <span className="badge">Auto-tracked</span>
+                        )}
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", gap: 6 }}>
                           <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => onTogglePinFrequent(item.id, !freq.is_pinned)}
+                          >
+                            {freq.is_pinned ? "Unpin" : "Pin"}
+                          </button>
+                          <button
+                            type="button"
                             className="btn btn-sm"
                             onClick={() => openModifyModal(item)}
                           >
                             Modify
                           </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {frequentRows.length === 0 && (
+                    <tr>
+                      <td colSpan={9} style={{ textAlign: "center", color: "var(--muted)", padding: 24 }}>
+                        No frequent items yet. Pin popular props, motors, or parts above or check items out from the Kiosk.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -949,12 +1211,14 @@ export function PortalView({
         <div className="modal-backdrop" onClick={() => setModifyItem(null)}>
           <form
             className="modal-card"
+            style={{ maxHeight: "92vh", overflowY: "auto" }}
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => {
               e.preventDefault();
               if (!modifyForm.name.trim()) return;
               onUpdateItem(modifyItem.id, {
                 ...modifyForm,
+                category: modifyForm.tags[0] || modifyForm.category || "Miscellaneous",
                 quantity: Math.max(0, modifyForm.quantity),
                 min_quantity: Math.max(0, modifyForm.min_quantity),
                 home_bin_tag_id: modifyForm.home_bin_tag_id || null,
@@ -967,24 +1231,25 @@ export function PortalView({
               Current Spare Qty: {modifyItem.quantity} • Last Restock Total: {modifyItem.last_restock_total}
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1.5fr 1fr", gap: 8 }}>
-              <label style={{ fontSize: 12, fontWeight: 600 }}>
-                Item Name
-                <input
-                  className="input"
-                  required
-                  value={modifyForm.name}
-                  onChange={(e) => setModifyForm({ ...modifyForm, name: e.target.value })}
-                />
-              </label>
-              <label style={{ fontSize: 12, fontWeight: 600 }}>
-                Category
-                <input
-                  className="input"
-                  value={modifyForm.category}
-                  onChange={(e) => setModifyForm({ ...modifyForm, category: e.target.value })}
-                />
-              </label>
+            <label style={{ fontSize: 12, fontWeight: 600 }}>
+              Item Name
+              <input
+                className="input"
+                required
+                value={modifyForm.name}
+                onChange={(e) => setModifyForm({ ...modifyForm, name: e.target.value })}
+              />
+            </label>
+
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Tags &amp; Platform ({modifyForm.tags.length} selected)
+              </div>
+              <TagPicker
+                tagSchema={data.tag_schema}
+                value={modifyForm.tags}
+                onChange={(nextTags) => setModifyForm({ ...modifyForm, tags: nextTags })}
+              />
             </div>
 
             <label style={{ fontSize: 12, fontWeight: 600 }}>
@@ -1326,12 +1591,14 @@ export function PortalView({
         <div className="modal-backdrop" onClick={() => setShowAddModal(false)}>
           <form
             className="modal-card"
+            style={{ maxHeight: "92vh", overflowY: "auto" }}
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => {
               e.preventDefault();
               if (!form.name.trim()) return;
               onCreateItem({
                 ...form,
+                category: form.tags[0] || form.category || "Miscellaneous",
                 home_bin_tag_id: null,
                 source: wikiSource,
               });
@@ -1339,6 +1606,7 @@ export function PortalView({
               setForm({
                 name: "",
                 category: "Hardware & Fasteners",
+                tags: ["Hardware & Fasteners", "Mechanical"],
                 description: "",
                 specs: "",
                 material: "",
@@ -1364,13 +1632,17 @@ export function PortalView({
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
             />
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              <input
-                className="input"
-                placeholder="Category"
-                value={form.category}
-                onChange={(e) => setForm({ ...form, category: e.target.value })}
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Tags &amp; Platform ({form.tags.length} selected)
+              </div>
+              <TagPicker
+                tagSchema={data.tag_schema}
+                value={form.tags}
+                onChange={(nextTags) => setForm({ ...form, tags: nextTags })}
               />
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
               <input
                 className="input"
                 type="number"
@@ -1379,13 +1651,13 @@ export function PortalView({
                 value={form.quantity}
                 onChange={(e) => setForm({ ...form, quantity: Number(e.target.value) })}
               />
+              <input
+                className="input"
+                placeholder="Home Bin Location (e.g., Hardware Caddy - M3 Drawer)"
+                value={form.home_location_label}
+                onChange={(e) => setForm({ ...form, home_location_label: e.target.value })}
+              />
             </div>
-            <input
-              className="input"
-              placeholder="Home Bin Location (e.g., Hardware Caddy - M3 Drawer)"
-              value={form.home_location_label}
-              onChange={(e) => setForm({ ...form, home_location_label: e.target.value })}
-            />
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
               <input
                 className="input"
