@@ -76,9 +76,11 @@ def seed_database(force: bool = False) -> dict:
             units,
         )
 
-        if not CONFIDENTIAL_MD.exists():
-            conn.close()
-            return {"status": "no_confidential_file", "items": 0}
+    if not CONFIDENTIAL_MD.exists():
+        conn.close()
+        return {"status": "no_confidential_file", "items": 0}
+
+    with conn:
 
         lines = CONFIDENTIAL_MD.read_text(encoding="utf-8").splitlines()
 
