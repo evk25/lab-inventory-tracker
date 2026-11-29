@@ -11,6 +11,7 @@ A visual inventory management system designed for the **Quadrotor Control and Pe
 
 | Document | Contents |
 | --- | --- |
+| **[Setup & Deployment Guide](docs/setup.md)** | **Start here:** server install, permanent service, Galaxy Tab 4 kiosk, Portal/wiki, backups, updates, troubleshooting |
 | [Project Requirements](docs/requirements.md) | Functional (`FR-1`–`FR-9`) and Non-Functional (`NFR-1`–`NFR-5`) requirements |
 | [Design Overview](docs/design-overview.md) | High-level architecture, visual locating flow, Home Bin vs. Project Bucket workflow, and ER domain model |
 | [System Workflows](docs/workflow.md) | Step-by-step interactions for the Shelf Kiosk (`/kiosk/`), Wiki Portal (`/portal/`), Running Low, and Movement Journal |
@@ -22,18 +23,22 @@ A visual inventory management system designed for the **Quadrotor Control and Pe
 
 ## Quick Start (Testing Phase)
 
+> For a permanent install (systemd service, kiosk tablet, backups), follow the **[Setup & Deployment Guide](docs/setup.md)**.
+
 ### Prerequisites
 - **Python 3.10+**
 - **Node.js 18+ & npm**
 
-### 1. Install Backend Dependencies & Seed Database
+### 1. Install Backend Dependencies
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r backend/requirements.txt
-
-# Seed SQLite from confidential/spare-parts-inventory.md (if present)
-.venv/bin/python backend/seed.py
 ```
+
+On its first start, the server automatically imports `confidential/spare-parts-inventory.md` (if present) into an empty database.
+
+> [!CAUTION]
+> `python backend/seed.py` **wipes all data** (items, projects, checkouts, journal) and re-imports. Only use it to reset a test database.
 
 ### 2. Install Frontend Dependencies & Build
 ```bash
@@ -61,7 +66,8 @@ lab-inventory-tracker/
 ├── README.md                    # Documentation index & testing setup
 ├── backend/                     # FastAPI + SQLite prototype API & seeder
 ├── frontend/                    # Vite + React + TypeScript UI (/kiosk/ & /portal/)
-├── docs/                        # Public requirements, design, workflows, roadmap, and schema
+├── docs/                        # Setup guide, requirements, design, workflows, roadmap, schema, backups
+│   ├── setup.md
 │   ├── requirements.md
 │   ├── design-overview.md
 │   ├── workflow.md
