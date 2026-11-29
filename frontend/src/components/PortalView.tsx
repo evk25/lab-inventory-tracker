@@ -51,9 +51,13 @@ interface Props {
     map_y: number;
     image_data_url: string | null;
   }) => void;
-  onCreateProject: (name: string, description?: string, owner?: string, members?: string) => void;
-  onUpdateProject: (projectId: string, payload: { name?: string; description?: string; owner?: string; members?: string }) => void;
+  onCreateProject: (name: string, options?: { is_incomplete?: boolean }) => void;
+  onUpdateProject: (
+    projectId: string,
+    payload: { name?: string; description?: string; owner?: string; members?: string; is_incomplete?: boolean }
+  ) => void;
   onDeleteProject: (projectId: string, mode: "return" | "consume") => void;
+  onNotify?: (message: string) => void;
   onSwitchMode: (mode: "kiosk" | "portal") => void;
 }
 
@@ -69,6 +73,7 @@ export function PortalView({
   onCreateProject,
   onUpdateProject,
   onDeleteProject,
+  onNotify,
   onSwitchMode,
 }: Props) {
   const [tab, setTab] = useState<"quick_move" | "catalog" | "running_low" | "visual" | "projects" | "journal">("catalog");
@@ -262,7 +267,7 @@ export function PortalView({
           Lab Floorplan &amp; Shelf Photos
         </button>
         <button className={`tab-btn ${tab === "projects" ? "active" : ""}`} onClick={() => setTab("projects")}>
-          Project Buckets ({data.projects.length})
+          Projects ({data.projects.length})
         </button>
         <button className={`tab-btn ${tab === "journal" ? "active" : ""}`} onClick={() => setTab("journal")}>
           Movement Journal ({data.journal.length})
@@ -277,7 +282,8 @@ export function PortalView({
             data={data}
             onAllocate={onAllocate}
             onConsume={onConsume}
-            onCreateProject={(name) => onCreateProject(name)}
+            onCreateProject={(name, options) => onCreateProject(name, options)}
+            onNotify={onNotify}
           />
         </div>
       )}
@@ -563,7 +569,13 @@ export function PortalView({
           const focusedProj =
             data.projects.find((p) => p.id === selectedProjectId) ?? data.projects[0] ?? null;
           const focusedAllocs = focusedProj
-            ? data.allocations.filter((a) => a.project_id === focusedProj.id && a.quantity > 0)
+            ? data.allocations
+                .filter((a) => a.project_id === focusedProj.id && a.quantity > 0)
+                .sort((a, b) => {
+                  const nameA = data.items.find((i) => i.id === a.item_id)?.name ?? "";
+                  const nameB = data.items.find((i) => i.id === b.item_id)?.name ?? "";
+                  return nameA.localeCompare(nameB, undefined, { sensitivity: "base", numeric: true });
+                })
             : [];
 
           return (
@@ -571,7 +583,7 @@ export function PortalView({
               {/* LEFT SIDEBAR: PROJECT LIST */}
               <div className="pane">
                 <div className="pane-header">
-                  <span>Project Buckets</span>
+                  <span>Projects</span>
                   <span className="badge">{data.projects.length}</span>
                 </div>
                 <div style={{ padding: 10, borderBottom: "1px solid var(--border)" }}>
@@ -624,8 +636,15 @@ export function PortalView({
                           fontSize: 13,
                         }}
                       >
-                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {p.name}
+                        <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: 1 }}>
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {p.name}
+                          </span>
+                          {p.is_incomplete && (
+                            <span className="badge badge-project" style={{ fontSize: 10, padding: "1px 6px" }}>
+                              Incomplete
+                            </span>
+                          )}
                         </span>
                         <span className="badge">{count}</span>
                       </button>
@@ -639,7 +658,12 @@ export function PortalView({
                 <div className="pane" style={{ borderTop: `4px solid ${focusedProj.color}` }}>
                   <div className="pane-header" style={{ padding: "12px 16px" }}>
                     <div>
-                      <div style={{ fontSize: 17, fontWeight: 700 }}>{focusedProj.name}</div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span style={{ fontSize: 17, fontWeight: 700 }}>{focusedProj.name}</span>
+                        {focusedProj.is_incomplete && (
+                          <span className="badge badge-project">Incomplete (Kiosk Quick Create)</span>
+                        )}
+                      </div>
                       {focusedProj.description && (
                         <div style={{ fontSize: 12, color: "var(--muted)", fontWeight: 400, marginTop: 2 }}>
                           {focusedProj.description}
@@ -673,6 +697,41 @@ export function PortalView({
                       </button>
                     </div>
                   </div>
+
+                  {focusedProj.is_incomplete && !editingProject && (
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
+                        padding: "10px 16px",
+                        background: "var(--warn-soft)",
+                        borderBottom: "1px solid #fde68a",
+                        color: "#92400e",
+                        fontSize: 13,
+                      }}
+                    >
+                      <span>
+                        This bucket was quick-created on the Shelf Kiosk and still needs full metadata (description, owner, members).
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => {
+                          setProjEditForm({
+                            name: focusedProj.name,
+                            description: focusedProj.description || "",
+                            owner: focusedProj.owner || "",
+                            members: focusedProj.members || "",
+                          });
+                          setEditingProject(true);
+                        }}
+                      >
+                        Fill In Details
+                      </button>
+                    </div>
+                  )}
 
                   {/* METADATA BAR: OWNER & MEMBERS */}
                   <div
@@ -708,7 +767,7 @@ export function PortalView({
                       }}
                       onSubmit={(e) => {
                         e.preventDefault();
-                        onUpdateProject(focusedProj.id, projEditForm);
+                        onUpdateProject(focusedProj.id, { ...projEditForm, is_incomplete: false });
                         setEditingProject(false);
                       }}
                     >
@@ -786,7 +845,8 @@ export function PortalView({
                                     </span>
                                     <button
                                       className="btn btn-sm"
-                                      disabled={item.quantity <= 0}
+                                      aria-disabled={item.quantity <= 0}
+                                      style={item.quantity <= 0 ? { opacity: 0.45 } : undefined}
                                       onClick={() => onAllocate(item.id, focusedProj.id, 1, wikiSource)}
                                       title="Take 1 more from Spare Inventory"
                                     >
@@ -875,10 +935,12 @@ export function PortalView({
 
       {photoItem && (
         <ShelfPhotoModal
-          item={photoItem}
+          item={data.items.find((i) => i.id === photoItem.id) ?? photoItem}
           binTags={data.bin_tags}
           shelves={data.shelves}
           storageUnits={data.storage_units}
+          allocations={data.allocations}
+          projects={data.projects}
           onClose={() => setPhotoItem(null)}
         />
       )}

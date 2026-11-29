@@ -1,16 +1,18 @@
 import base64
+import random
 import uuid
 from datetime import date
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from PIL import Image, ImageOps
 from pydantic import BaseModel
 
-from db import UPLOADS_DIR, get_conn, init_db
+from db import THUMBS_DIR, UPLOADS_DIR, get_conn, init_db
 from seed import seed_database
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -77,12 +79,37 @@ class UpdateItemPayload(BaseModel):
     source: str = "Wiki (not connected)"
 
 
+BUCKET_HUE_PALETTE = (
+    "#00a3d2",  # hue-1
+    "#00a9b9",  # hue-2
+    "#fa5f8b",  # hue-3
+    "#d3ab58",  # hue-4
+    "#f06c6f",  # hue-5
+    "#d08447",  # hue-6
+    "#e17954",  # hue-7
+    "#00ab9a",  # hue-8
+)
+
+
+def pick_bucket_hue(conn) -> str:
+    rows = conn.execute("SELECT color FROM project_buckets").fetchall()
+    counts = {c: 0 for c in BUCKET_HUE_PALETTE}
+    for r in rows:
+        c = (r["color"] or "").lower()
+        if c in counts:
+            counts[c] += 1
+    min_count = min(counts.values())
+    candidates = [c for c, n in counts.items() if n == min_count]
+    return random.choice(candidates)
+
+
 class CreateProjectPayload(BaseModel):
     name: str
     description: str = ""
     owner: str = ""
     members: str = ""
-    color: str = "#2563eb"
+    color: Optional[str] = None
+    is_incomplete: bool = False
 
 
 class UpdateProjectPayload(BaseModel):
@@ -90,6 +117,7 @@ class UpdateProjectPayload(BaseModel):
     description: Optional[str] = None
     owner: Optional[str] = None
     members: Optional[str] = None
+    is_incomplete: Optional[bool] = None
 
 
 class ConsumePayload(BaseModel):
@@ -121,6 +149,12 @@ class UpdateStorageUnitPayload(BaseModel):
     map_y: float
 
 
+def serialize_project(row) -> dict:
+    d = dict(row)
+    d["is_incomplete"] = bool(d.get("is_incomplete", 0))
+    return d
+
+
 @app.get("/api/bootstrap")
 def bootstrap():
     conn = get_conn()
@@ -131,7 +165,7 @@ def bootstrap():
             "SELECT * FROM project_allocations WHERE quantity > 0"
         ).fetchall()
     ]
-    projects = [dict(r) for r in conn.execute("SELECT * FROM project_buckets ORDER BY name").fetchall()]
+    projects = [serialize_project(r) for r in conn.execute("SELECT * FROM project_buckets ORDER BY name").fetchall()]
     storage_units = [dict(r) for r in conn.execute("SELECT * FROM storage_units ORDER BY name").fetchall()]
     shelves = [dict(r) for r in conn.execute("SELECT * FROM shelves ORDER BY label").fetchall()]
     bin_tags = [dict(r) for r in conn.execute("SELECT * FROM bin_tags ORDER BY label").fetchall()]
@@ -364,12 +398,21 @@ def update_item(item_id: str, payload: UpdateItemPayload):
 def create_project(payload: CreateProjectPayload):
     conn = get_conn()
     proj_id = f"proj-{uuid.uuid4().hex[:8]}"
+    color = payload.color.strip() if payload.color and payload.color.strip() else pick_bucket_hue(conn)
     with conn:
         conn.execute(
-            "INSERT INTO project_buckets (id, name, description, owner, members, color) VALUES (?, ?, ?, ?, ?, ?)",
-            (proj_id, payload.name, payload.description, payload.owner, payload.members, payload.color),
+            "INSERT INTO project_buckets (id, name, description, owner, members, color, is_incomplete) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                proj_id,
+                payload.name,
+                payload.description,
+                payload.owner,
+                payload.members,
+                color,
+                1 if payload.is_incomplete else 0,
+            ),
         )
-    proj = dict(conn.execute("SELECT * FROM project_buckets WHERE id = ?", (proj_id,)).fetchone())
+    proj = serialize_project(conn.execute("SELECT * FROM project_buckets WHERE id = ?", (proj_id,)).fetchone())
     conn.close()
     return {"project": proj}
 
@@ -386,11 +429,13 @@ def update_project(project_id: str, payload: UpdateProjectPayload):
         val = getattr(payload, field)
         if val is not None:
             updates[field] = val
+    if payload.is_incomplete is not None:
+        updates["is_incomplete"] = 1 if payload.is_incomplete else 0
     if updates:
         set_clause = ", ".join(f"{k} = ?" for k in updates)
         with conn:
             conn.execute(f"UPDATE project_buckets SET {set_clause} WHERE id = ?", (*updates.values(), project_id))
-    updated = dict(conn.execute("SELECT * FROM project_buckets WHERE id = ?", (project_id,)).fetchone())
+    updated = serialize_project(conn.execute("SELECT * FROM project_buckets WHERE id = ?", (project_id,)).fetchone())
     conn.close()
     return {"project": updated}
 
@@ -562,6 +607,47 @@ def update_storage_unit(unit_id: str, payload: UpdateStorageUnitPayload):
 
 
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+THUMBS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+@app.get("/media/thumbs/{kind}/{filename:path}")
+def get_thumbnail(kind: str, filename: str, w: int = Query(default=640, ge=160, le=1280)):
+    if kind == "attachments":
+        base_dir = ATTACHMENTS_DIR
+    elif kind == "uploads":
+        base_dir = UPLOADS_DIR
+    else:
+        raise HTTPException(status_code=404, detail="Unknown media kind")
+
+    src_path = (base_dir / filename).resolve()
+    try:
+        src_path.relative_to(base_dir.resolve())
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid media path")
+
+    if not src_path.is_file():
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    safe_name = filename.replace("/", "__")
+    thumb_path = THUMBS_DIR / f"{kind}__{w}__{safe_name}.jpg"
+    if not thumb_path.exists() or thumb_path.stat().st_mtime < src_path.stat().st_mtime:
+        THUMBS_DIR.mkdir(parents=True, exist_ok=True)
+        with Image.open(src_path) as img:
+            img = ImageOps.exif_transpose(img)
+            if img.mode not in ("RGB", "L"):
+                img = img.convert("RGB")
+            if img.width > w:
+                ratio = w / img.width
+                img = img.resize((w, max(1, int(img.height * ratio))), Image.Resampling.LANCZOS)
+            img.save(thumb_path, format="JPEG", quality=62, optimize=True, progressive=True)
+
+    return FileResponse(
+        str(thumb_path),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
 app.mount("/media/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
 
 if ATTACHMENTS_DIR.exists():

@@ -6,8 +6,8 @@ interface Props {
   data: BootstrapData;
   onAllocate: (itemId: string, projectId: string, delta: number, source: string) => void;
   onConsume: (itemId: string, projectId: string, quantity: number, source: string) => void;
-  onCreateProject: (name: string) => void;
-  onSwitchMode: (mode: "kiosk" | "portal") => void;
+  onCreateProject: (name: string, options?: { is_incomplete?: boolean }) => void;
+  onNotify?: (message: string) => void;
 }
 
 export function KioskView({
@@ -15,60 +15,30 @@ export function KioskView({
   onAllocate,
   onConsume,
   onCreateProject,
-  onSwitchMode,
+  onNotify,
 }: Props) {
   const [kioskTab, setKioskTab] = useState<"checkout" | "checkin">("checkout");
 
   return (
     <div className="kiosk-shell">
-      <div className="topbar" style={{ padding: "6px 12px" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <div
-            className="topbar-title"
-            style={{
-              fontSize: 14,
-              background: "#e2e8f0",
-              color: "#0f172a",
-              border: "1px solid #cbd5e1",
-              padding: "6px 12px",
-              borderRadius: 0,
-            }}
-          >
-            <span>Shelf Kiosk</span>
-            <span
-              className="badge"
-              style={{
-                background: "#f8fafc",
-                borderColor: "#cbd5e1",
-                color: "#475569",
-                fontSize: 11,
-                borderRadius: 0,
-              }}
-            >
-              Quadrotor Lab
-            </span>
-          </div>
-
-          <div style={{ display: "flex", gap: 4 }}>
-            <button
-              className={`tab-btn ${kioskTab === "checkout" ? "active" : ""}`}
-              style={{ padding: "6px 12px" }}
-              onClick={() => setKioskTab("checkout")}
-            >
-              Check Out
-            </button>
-            <button
-              className={`tab-btn ${kioskTab === "checkin" ? "active" : ""}`}
-              style={{ padding: "6px 12px" }}
-              onClick={() => setKioskTab("checkin")}
-            >
-              Check In / Manage Bucket
-            </button>
-          </div>
-        </div>
-
-        <button className="btn btn-sm" onClick={() => onSwitchMode("portal")}>
-          Open Wiki Portal
+      <div className="kiosk-topbar" role="tablist" aria-label="Kiosk Mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={kioskTab === "checkout"}
+          className={`kiosk-nav-btn ${kioskTab === "checkout" ? "active" : ""}`}
+          onClick={() => setKioskTab("checkout")}
+        >
+          Lab Inventory
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={kioskTab === "checkin"}
+          className={`kiosk-nav-btn ${kioskTab === "checkin" ? "active" : ""}`}
+          onClick={() => setKioskTab("checkin")}
+        >
+          View Project Items
         </button>
       </div>
 
@@ -81,6 +51,7 @@ export function KioskView({
         onAllocate={onAllocate}
         onConsume={onConsume}
         onCreateProject={onCreateProject}
+        onNotify={onNotify}
       />
     </div>
   );

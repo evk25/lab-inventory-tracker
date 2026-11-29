@@ -52,10 +52,10 @@ def seed_database(force: bool = False) -> dict:
 
         # Starter Project Buckets
         projects = [
-            ("proj-eagle-rev-a", "Eagle Rev A Build", "Primary quadrotor airframe & avionics integration", "@evan (not connected)", "@evan, @gli7", "#2563eb"),
-            ("proj-perception", "Perception Bench", "Stereo/depth camera & LiDAR calibration rig", "@evan (not connected)", "@evan", "#7c3aed"),
-            ("proj-flight-kit", "Flight Test Kit", "Field spares, props, and LiPo packs for flight days", "@evan (not connected)", "@evan", "#059669"),
-            ("proj-maintenance", "Bench & Repairs", "Soldering, fasteners, and bench maintenance", "@evan (not connected)", "", "#d97706"),
+            ("proj-eagle-rev-a", "Eagle Rev A Build", "Primary quadrotor airframe & avionics integration", "@evan (not connected)", "@evan, @gli7", "#00a3d2"),
+            ("proj-perception", "Perception Bench", "Stereo/depth camera & LiDAR calibration rig", "@evan (not connected)", "@evan", "#fa5f8b"),
+            ("proj-flight-kit", "Flight Test Kit", "Field spares, props, and LiPo packs for flight days", "@evan (not connected)", "@evan", "#00ab9a"),
+            ("proj-maintenance", "Bench & Repairs", "Soldering, fasteners, and bench maintenance", "@evan (not connected)", "", "#d3ab58"),
         ]
         conn.executemany(
             "INSERT INTO project_buckets (id, name, description, owner, members, color) VALUES (?, ?, ?, ?, ?, ?)",

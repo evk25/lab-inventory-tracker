@@ -4,6 +4,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 UPLOADS_DIR = DATA_DIR / "uploads"
+THUMBS_DIR = DATA_DIR / "thumbs"
 DB_PATH = DATA_DIR / "inventory.db"
 
 
@@ -59,7 +60,8 @@ def init_db() -> None:
                 description TEXT DEFAULT '',
                 owner TEXT DEFAULT '',
                 members TEXT DEFAULT '',
-                color TEXT NOT NULL DEFAULT '#2563eb'
+                color TEXT NOT NULL DEFAULT '#2563eb',
+                is_incomplete INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS items (
@@ -110,4 +112,7 @@ def init_db() -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(items)").fetchall()}
         if "description" not in cols:
             conn.execute("ALTER TABLE items ADD COLUMN description TEXT DEFAULT ''")
+        proj_cols = {r["name"] for r in conn.execute("PRAGMA table_info(project_buckets)").fetchall()}
+        if "is_incomplete" not in proj_cols:
+            conn.execute("ALTER TABLE project_buckets ADD COLUMN is_incomplete INTEGER NOT NULL DEFAULT 0")
     conn.close()

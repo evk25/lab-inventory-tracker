@@ -33,6 +33,7 @@ export interface ProjectBucket {
   owner: string;
   members: string;
   color: string;
+  is_incomplete?: boolean;
 }
 
 export interface ProjectAllocation {

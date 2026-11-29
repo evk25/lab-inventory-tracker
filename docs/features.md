@@ -42,3 +42,9 @@
 | **F-19** | HTTPS Reverse Proxy & Outline `iframe` Headers | Serve behind Nginx/Caddy over HTTPS with `Content-Security-Policy: frame-ancestors` for Outline embedding and restricted CORS origins. | P1 | `Planned` |
 | **F-20** | Process Supervision / Containerization | Run `uvicorn` via `systemd` or Docker (`restart: always`) for 24/7 uptime across server reboots. | P1 | `Planned` |
 | **F-21** | `production` Branch CI/CD Pipeline | Automated GitHub Actions workflow on `production` to build `frontend/dist`, deploy to the school cluster, and restart the service without touching `DATA_DIR`. | P1 | `Planned` |
+
+---
+
+## Future TODOs
+
+- [ ] **Fix animations on kiosk tablet** — Adding an item to a selected bucket doesn't visually flash which bucket it was added to on the kiosk tablet.

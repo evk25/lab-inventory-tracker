@@ -65,7 +65,7 @@ export function App() {
       delta > 0 ? Math.min(delta, item.quantity) : -Math.min(Math.abs(delta), existingAlloc);
     if (actualDelta === 0) {
       setToast({
-        message: delta > 0 ? `No spare "${item.name}" left in Home Bin` : `None left in ${proj.name}`,
+        message: delta > 0 ? "Item Out of Stock" : `None left in ${proj.name}`,
       });
       return;
     }
@@ -158,7 +158,7 @@ export function App() {
       };
     });
 
-    setToast({ message: `Marked ${consumeQty} × "${item.name}" as consumed from ${proj.name}` });
+    setToast({ message: `Removed ${consumeQty} × "${item.name}" from inventory (${proj.name})` });
 
     fetch(`/api/items/${itemId}/consume`, {
       method: "POST",
@@ -169,7 +169,7 @@ export function App() {
 
   const handleUpdateProject = async (
     projectId: string,
-    payload: { name?: string; description?: string; owner?: string; members?: string }
+    payload: { name?: string; description?: string; owner?: string; members?: string; is_incomplete?: boolean }
   ) => {
     const res = await fetch(`/api/projects/${projectId}`, {
       method: "PATCH",
@@ -258,16 +258,21 @@ export function App() {
     setToast({ message: `Added "${item.name}" to Home Bin` });
   };
 
-  const handleCreateProject = async (name: string) => {
+  const handleCreateProject = async (name: string, options?: { is_incomplete?: boolean }) => {
+    const isIncomplete = Boolean(options?.is_incomplete);
     const res = await fetch("/api/projects", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, is_incomplete: isIncomplete }),
     });
     if (!res.ok) return;
     const { project } = await res.json();
     setData((prev) => (prev ? { ...prev, projects: [...prev.projects, project] } : prev));
-    setToast({ message: `Created project bucket "${project.name}"` });
+    setToast({
+      message: isIncomplete
+        ? `Quick-created "${project.name}" (incomplete — fill in details on Wiki Portal)`
+        : `Created project bucket "${project.name}"`,
+    });
   };
 
   const handleDeleteProject = async (projectId: string, mode: "return" | "consume") => {
@@ -358,7 +363,7 @@ export function App() {
           onAllocate={handleAllocate}
           onConsume={handleConsume}
           onCreateProject={handleCreateProject}
-          onSwitchMode={switchMode}
+          onNotify={(message) => setToast({ message })}
         />
       ) : (
         <PortalView
@@ -373,6 +378,7 @@ export function App() {
           onCreateProject={handleCreateProject}
           onUpdateProject={handleUpdateProject}
           onDeleteProject={handleDeleteProject}
+          onNotify={(message) => setToast({ message })}
           onSwitchMode={switchMode}
         />
       )}
