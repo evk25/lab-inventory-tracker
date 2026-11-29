@@ -112,14 +112,16 @@ const KioskResultRow = memo(function KioskResultRow({
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-          <span
-            className={`badge ${
-              qtyMode === "project" ? "badge-project" : isOut ? "badge-low" : ""
-            }`}
-            style={{ fontSize: 12, padding: "4px 9px" }}
-          >
-            {qtyMode === "project" ? `Out: ${availableQty}` : `Qty: ${availableQty}`}
-          </span>
+          {!isSelected && (
+            <span
+              className={`badge ${
+                qtyMode === "project" ? "badge-project" : isOut ? "badge-low" : ""
+              }`}
+              style={{ fontSize: 12, padding: "4px 9px" }}
+            >
+              {qtyMode === "project" ? `Out: ${availableQty}` : `Qty: ${availableQty}`}
+            </span>
+          )}
           <button
             type="button"
             className="btn btn-sm"
@@ -134,8 +136,9 @@ const KioskResultRow = memo(function KioskResultRow({
             <div className="select-qty-stepper" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
-                className="select-qty-btn"
+                className={`select-qty-btn ${selectedQty <= 1 ? "is-disabled" : ""}`}
                 aria-label="Decrease selected quantity"
+                aria-disabled={selectedQty <= 1}
                 onClick={() => onAdjustQty(item, -1)}
               >
                 &minus;
@@ -145,10 +148,9 @@ const KioskResultRow = memo(function KioskResultRow({
               </span>
               <button
                 type="button"
-                className="select-qty-btn"
+                className={`select-qty-btn ${selectedQty >= availableQty ? "is-disabled" : ""}`}
                 aria-label="Increase selected quantity"
                 aria-disabled={selectedQty >= availableQty}
-                style={selectedQty >= availableQty ? { opacity: 0.45 } : undefined}
                 onClick={() => onAdjustQty(item, 1)}
               >
                 +
@@ -729,12 +731,8 @@ export function PartTransferWorkspace({
         }
         setSelectedQty((q) => Math.min(q + 1, maxQty));
       } else {
-        if (selectedQtyRef.current <= 1) {
-          setSelectedItemId(null);
-          setSelectedQty(1);
-        } else {
-          setSelectedQty((q) => q - 1);
-        }
+        if (selectedQtyRef.current <= 1) return;
+        setSelectedQty((q) => Math.max(1, q - 1));
       }
     },
     [getAvailableQty, onNotify]
@@ -1065,56 +1063,60 @@ export function PartTransferWorkspace({
                   className="kiosk-home-logo"
                 />
               )}
-              <input
-                ref={searchRef}
-                className="input"
-                placeholder="Search spare inventory by part, tag, spec, material, or home bin..."
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              {query && (
-                <button
-                  className="btn"
-                  onClick={() => {
-                    setQuery("");
-                    searchRef.current?.focus();
+              <div className="kiosk-search-input-wrap">
+                <input
+                  ref={searchRef}
+                  className="input"
+                  placeholder="Search spare inventory by part, tag, spec, material, or home bin..."
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+                {query && (
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      setQuery("");
+                      searchRef.current?.focus();
+                    }}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <div className="kiosk-stock-wrap">
+                {isKiosk && (
+                  <span
+                    style={{
+                      color: "#000000",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
+                    }}
+                  >
+                    Show items by:
+                  </span>
+                )}
+                <select
+                  className={`input ${isKiosk ? "kiosk-stock-select" : ""}`}
+                  style={{ width: "auto", minWidth: 130 }}
+                  value={stockFilter}
+                  onChange={(e) => {
+                    const next = e.target.value as "all" | "in_stock" | "out" | "by_project";
+                    setStockFilter(next);
+                    setSelectedItemId(null);
+                    setSelectedQty(1);
+                    if (next === "by_project") {
+                      setShowNewProj(false);
+                    }
                   }}
                 >
-                  Clear
-                </button>
-              )}
-              {isKiosk && (
-                <span
-                  style={{
-                    color: "#000000",
-                    fontSize: 13,
-                    fontWeight: 700,
-                    whiteSpace: "nowrap",
-                    flexShrink: 0,
-                  }}
-                >
-                  Show items by:
-                </span>
-              )}
-              <select
-                className={`input ${isKiosk ? "kiosk-stock-select" : ""}`}
-                style={{ width: "auto", minWidth: 130 }}
-                value={stockFilter}
-                onChange={(e) => {
-                  const next = e.target.value as "all" | "in_stock" | "out" | "by_project";
-                  setStockFilter(next);
-                  setSelectedItemId(null);
-                  setSelectedQty(1);
-                  if (next === "by_project") {
-                    setShowNewProj(false);
-                  }
-                }}
-              >
-                <option value="all">All Stock</option>
-                <option value="in_stock">In Stock (&gt;0)</option>
-                <option value="out">Out of Stock (0)</option>
-                {isKiosk && <option value="by_project">Projects</option>}
-              </select>
+                  <option value="all">All Stock</option>
+                  <option value="in_stock">In Stock (&gt;0)</option>
+                  <option value="out">Out of Stock (0)</option>
+                  {isKiosk && <option value="by_project">Projects</option>}
+                </select>
+              </div>
             </div>
 
             <TagFilterBar
@@ -1190,9 +1192,12 @@ export function PartTransferWorkspace({
                 ) : (
                   <span>
                     {isKiosk
-                      ? `${freqOnly ? "★ Freq. " : ""}Results (${filteredItems.length} ${
-                          filteredItems.length === 1 ? "item" : "items"
-                        })`
+                      ? (() => {
+                          const totalUnits = filteredItems.reduce((sum, it) => sum + it.quantity, 0);
+                          return `${freqOnly ? "★ Freq. " : ""}Results (${filteredItems.length} unique ${
+                            filteredItems.length === 1 ? "item" : "items"
+                          }, ${totalUnits} total ${totalUnits === 1 ? "item" : "items"})`;
+                        })()
                       : `${freqOnly ? "★ Freq. " : ""}Spare Inventory (${filteredItems.length})`}
                   </span>
                 )}
