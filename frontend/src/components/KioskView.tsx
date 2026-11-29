@@ -4,6 +4,7 @@ import { PartTransferWorkspace } from "./PartTransferWorkspace";
 
 interface Props {
   data: BootstrapData;
+  lastSyncedAt?: string | null;
   onAllocate: (itemId: string, projectId: string, delta: number, source: string) => void;
   onConsume: (itemId: string, projectId: string, quantity: number, source: string) => void;
   onCreateProject: (name: string, options?: { is_incomplete?: boolean }) => void;
@@ -12,6 +13,7 @@ interface Props {
 
 export function KioskView({
   data,
+  lastSyncedAt,
   onAllocate,
   onConsume,
   onCreateProject,
@@ -25,6 +27,7 @@ export function KioskView({
         variant="kiosk"
         sourceLabel="Kiosk"
         data={data}
+        lastSyncedAt={lastSyncedAt}
         kioskTab={kioskTab}
         onKioskTabChange={setKioskTab}
         onAllocate={onAllocate}

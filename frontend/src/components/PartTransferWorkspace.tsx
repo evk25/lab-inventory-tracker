@@ -44,6 +44,7 @@ interface BucketRect {
 
 const BY_PROJECT_SPARE_ID = "__spare_inventory__";
 const BY_PROJECT_CONSUMED_ID = "__consumed__";
+const KIOSK_RENDER_CHUNK = 20;
 
 interface KioskResultRowProps {
   item: Item;
@@ -254,6 +255,7 @@ interface Props {
   variant: "kiosk" | "wiki";
   sourceLabel: string;
   data: BootstrapData;
+  lastSyncedAt?: string | null;
   kioskTab?: "checkout" | "checkin";
   onKioskTabChange?: (tab: "checkout" | "checkin") => void;
   onAllocate: (itemId: string, projectId: string, delta: number, source: string) => void;
@@ -266,6 +268,7 @@ export function PartTransferWorkspace({
   variant,
   sourceLabel,
   data,
+  lastSyncedAt,
   kioskTab: controlledTab,
   onKioskTabChange,
   onAllocate,
@@ -286,6 +289,7 @@ export function PartTransferWorkspace({
   const [freqOnly, setFreqOnly] = useState(false);
   const [stockFilter, setStockFilter] = useState<"all" | "in_stock" | "out" | "by_project">("all");
   const isByProjectMode = isKiosk && stockFilter === "by_project";
+  const [visibleCount, setVisibleCount] = useState<number>(KIOSK_RENDER_CHUNK);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [selectedQty, setSelectedQty] = useState<number>(1);
   const [checkInSelectedItemId, setCheckInSelectedItemId] = useState<string | null>(null);
@@ -627,6 +631,30 @@ export function PartTransferWorkspace({
     activeProjectAllocMap,
     searchIndex,
   ]);
+
+  // Reset chunked render window only when active filters change (not on stock/allocation updates)
+  useEffect(() => {
+    if (!isKiosk) return;
+    setVisibleCount(KIOSK_RENDER_CHUNK);
+    if (resultsScrollRef.current) {
+      resultsScrollRef.current.scrollTop = 0;
+    }
+  }, [isKiosk, deferredQuery, selectedTags, tagMatchMode, freqOnly, stockFilter, checkInProjId]);
+
+  const handleResultsScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (!isKiosk) return;
+      const el = e.currentTarget;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) {
+        setVisibleCount((prev) =>
+          prev < filteredItems.length
+            ? Math.min(prev + KIOSK_RENDER_CHUNK, filteredItems.length)
+            : prev
+        );
+      }
+    },
+    [isKiosk, filteredItems.length]
+  );
 
   const selectedItem = useMemo(
     () => (selectedItemId ? itemMap.get(selectedItemId) ?? null : null),
@@ -1100,6 +1128,8 @@ export function PartTransferWorkspace({
               freqOnly={freqOnly}
               onToggleFreqOnly={handleToggleFreqOnly}
               freqCount={data.frequency?.length ?? 0}
+              lastSyncedAt={lastSyncedAt}
+              lastBackupAt={data.last_backup_at ?? null}
               variant={isKiosk ? "kiosk" : "portal"}
             />
           </div>
@@ -1167,15 +1197,29 @@ export function PartTransferWorkspace({
                   </span>
                 )}
                 {selectedTags.length > 0 && (
-                  <span style={{ fontSize: 12, fontWeight: 600, color: "var(--primary)" }}>
-                    {selectedTags.length} {selectedTags.length === 1 ? "tag" : "tags"} active
-                  </span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                    {selectedTags.length >= 2 && (
+                      <button
+                        type="button"
+                        className="pill pill-match-mode"
+                        style={{ padding: "4px 10px", fontSize: 12, lineHeight: 1.2 }}
+                        onClick={() => setTagMatchMode((m) => (m === "all" ? "any" : "all"))}
+                        title="Switch between requiring ALL selected tags (AND) or ANY selected tag (OR)"
+                      >
+                        Match: {tagMatchMode === "all" ? "All" : "Any"}
+                      </button>
+                    )}
+                    <span style={{ fontSize: 12, fontWeight: 600, color: "var(--primary)", whiteSpace: "nowrap" }}>
+                      {selectedTags.length} {selectedTags.length === 1 ? "tag" : "tags"} active
+                    </span>
+                  </div>
                 )}
               </div>
               <div
                 ref={resultsScrollRef}
                 className="pane-scroll"
                 style={isKiosk ? { padding: 8, gap: 8 } : undefined}
+                onScroll={isKiosk ? handleResultsScroll : undefined}
               >
                 {isKiosk
                   ? filteredItems.length === 0 && isByProjectMode
@@ -1185,33 +1229,51 @@ export function PartTransferWorkspace({
                           <strong>{activeFilterProject?.name ?? "this project"}</strong>.
                         </div>
                       )
-                    : filteredItems.map((item) => {
-                        const isSelected = selectedItemId === item.id;
-                        const availQty = isByProjectMode
-                          ? activeProjectAllocMap.get(item.id) ?? 0
-                          : item.quantity;
-                        return (
-                          <KioskResultRow
-                            key={item.id}
-                            item={item}
-                            availableQty={availQty}
-                            qtyMode={isByProjectMode ? "project" : "spare"}
-                            isSelected={isSelected}
-                            selectedQty={isSelected ? selectedQty : 1}
-                            isPinned={Boolean(freqMap.get(item.id)?.is_pinned)}
-                            onRowClick={handleSelectItemTap}
-                            onDrawerToggle={handleDrawerToggle}
-                            onAdjustQty={handleAdjustSelectedQty}
-                            onOpenDetails={setPhotoItem}
-                            onMouseDragStart={handleMouseDragStart}
-                            onMouseDragEnd={handleMouseDragEnd}
-                            onRowTouchStart={handleRowTouchStart}
-                            onRowTouchMove={handleRowTouchMove}
-                            onRowTouchEnd={handleRowTouchEnd}
-                            onRowTouchCancel={handleRowTouchCancel}
-                          />
-                        );
-                      })
+                    : (
+                        <>
+                          {filteredItems.slice(0, visibleCount).map((item) => {
+                            const isSelected = selectedItemId === item.id;
+                            const availQty = isByProjectMode
+                              ? activeProjectAllocMap.get(item.id) ?? 0
+                              : item.quantity;
+                            return (
+                              <KioskResultRow
+                                key={item.id}
+                                item={item}
+                                availableQty={availQty}
+                                qtyMode={isByProjectMode ? "project" : "spare"}
+                                isSelected={isSelected}
+                                selectedQty={isSelected ? selectedQty : 1}
+                                isPinned={Boolean(freqMap.get(item.id)?.is_pinned)}
+                                onRowClick={handleSelectItemTap}
+                                onDrawerToggle={handleDrawerToggle}
+                                onAdjustQty={handleAdjustSelectedQty}
+                                onOpenDetails={setPhotoItem}
+                                onMouseDragStart={handleMouseDragStart}
+                                onMouseDragEnd={handleMouseDragEnd}
+                                onRowTouchStart={handleRowTouchStart}
+                                onRowTouchMove={handleRowTouchMove}
+                                onRowTouchEnd={handleRowTouchEnd}
+                                onRowTouchCancel={handleRowTouchCancel}
+                              />
+                            );
+                          })}
+                          {visibleCount < filteredItems.length && (
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ width: "100%", padding: "12px", flexShrink: 0 }}
+                              onClick={() =>
+                                setVisibleCount((prev) =>
+                                  Math.min(prev + KIOSK_RENDER_CHUNK, filteredItems.length)
+                                )
+                              }
+                            >
+                              Load more ({filteredItems.length - visibleCount} remaining)
+                            </button>
+                          )}
+                        </>
+                      )
                   : filteredItems.map((item) => {
                       const unitShort = getUnitName(item);
                       const isSelected = selectedItemId === item.id;

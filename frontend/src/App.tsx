@@ -51,6 +51,7 @@ export function App() {
   const dataRef = useRef<BootstrapData | null>(data);
   dataRef.current = data;
   const [error, setError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [toast, setToast] = useState<{
     message: string;
     undo?: () => void;
@@ -73,6 +74,7 @@ export function App() {
       .then((payload: BootstrapData) => {
         if (cancelled) return;
         setData(payload);
+        setLastSyncedAt(new Date().toISOString());
         setError(null);
         if (mode === "kiosk") {
           window.setTimeout(() => writeKioskCache(payload), 0);
@@ -496,6 +498,7 @@ export function App() {
       {mode === "kiosk" ? (
         <KioskView
           data={data}
+          lastSyncedAt={lastSyncedAt}
           onAllocate={handleAllocate}
           onConsume={handleConsume}
           onCreateProject={handleCreateProject}

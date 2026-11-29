@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import type { Item, TagSchema } from "../types";
 
 interface Props {
@@ -12,7 +12,23 @@ interface Props {
   freqOnly?: boolean;
   onToggleFreqOnly?: () => void;
   freqCount?: number;
+  lastSyncedAt?: string | null;
+  lastBackupAt?: string | null;
   variant?: "kiosk" | "portal";
+}
+
+function formatTimestamp(iso: string | null | undefined, emptyLabel: string): string {
+  if (!iso) return emptyLabel;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+  });
 }
 
 export const TagFilterBar = memo(function TagFilterBar({
@@ -26,24 +42,14 @@ export const TagFilterBar = memo(function TagFilterBar({
   freqOnly = false,
   onToggleFreqOnly,
   freqCount = 0,
+  lastSyncedAt,
+  lastBackupAt,
   variant = "kiosk",
 }: Props) {
-  const [platformOpen, setPlatformOpen] = useState(false);
-  const popoverRef = useRef<HTMLDivElement>(null);
+  const [debugOpen, setDebugOpen] = useState(false);
   const isKiosk = variant === "kiosk";
 
-  useEffect(() => {
-    if (!platformOpen) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
-        setPlatformOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, [platformOpen]);
-
-  const { platformTags, mainTags } = useMemo(() => {
+  const mainTags = useMemo(() => {
     const groups = tagSchema?.groups ?? [];
     const platGroup = groups.find((g) => g.id === "platform");
     const platList = platGroup ? platGroup.tags : Array.from({ length: 16 }, (_, i) => `Eagle ${i + 1}`);
@@ -74,7 +80,7 @@ export const TagFilterBar = memo(function TagFilterBar({
       }
     }
 
-    return { platformTags: platList, mainTags: main };
+    return main;
   }, [tagSchema, items]);
 
   const selectedSet = useMemo(
@@ -82,16 +88,11 @@ export const TagFilterBar = memo(function TagFilterBar({
     [selectedTags]
   );
 
-  const selectedPlatforms = useMemo(
-    () => platformTags.filter((p) => selectedSet.has(p.toLowerCase())),
-    [platformTags, selectedSet]
-  );
-
   const pillClass = isKiosk ? "pill kiosk-filter-pill" : "pill";
   const hasFilters = selectedTags.length > 0 || freqOnly;
 
   return (
-    <div className="tag-filter-wrapper" ref={popoverRef}>
+    <div className="tag-filter-wrapper">
       <div className={`pill-row ${isKiosk ? "kiosk-filter-row" : "portal-filter-row"}`}>
         <button
           type="button"
@@ -112,7 +113,7 @@ export const TagFilterBar = memo(function TagFilterBar({
           </button>
         )}
 
-        {selectedTags.length >= 2 && (
+        {!isKiosk && selectedTags.length >= 2 && (
           <button
             type="button"
             className={`${pillClass} pill-match-mode`}
@@ -122,18 +123,6 @@ export const TagFilterBar = memo(function TagFilterBar({
             Match: {matchMode === "all" ? "All" : "Any"}
           </button>
         )}
-
-        {selectedPlatforms.map((plat) => (
-          <button
-            key={`sel-${plat}`}
-            type="button"
-            className={`${pillClass} pill-platform active`}
-            onClick={() => onToggleTag(plat)}
-            title={`Remove ${plat} filter`}
-          >
-            {plat} &times;
-          </button>
-        ))}
 
         {mainTags.map((tag) => {
           const isActive = selectedSet.has(tag.toLowerCase());
@@ -149,54 +138,50 @@ export const TagFilterBar = memo(function TagFilterBar({
           );
         })}
 
-        <button
-          type="button"
-          className={`${pillClass} pill-platform ${selectedPlatforms.length > 0 || platformOpen ? "active" : ""}`}
-          onClick={() => setPlatformOpen((v) => !v)}
-          aria-expanded={platformOpen}
-        >
-          Platform{selectedPlatforms.length > 0 ? ` (${selectedPlatforms.length})` : ""} ▾
-        </button>
+        {isKiosk && (
+          <button
+            type="button"
+            className={`${pillClass} pill-debug ${debugOpen ? "active" : ""}`}
+            onClick={() => setDebugOpen(true)}
+            aria-expanded={debugOpen}
+          >
+            Debug
+          </button>
+        )}
       </div>
 
-      {platformOpen && (
-        <div className="platform-popover" role="dialog" aria-label="Filter by Platform">
-          <div className="platform-popover-head">
-            <span>Select Platform Tags (Eagle 1–16)</span>
-            <div style={{ display: "flex", gap: 6 }}>
-              {selectedPlatforms.length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => selectedPlatforms.forEach((p) => onToggleTag(p))}
-                >
-                  Clear Platforms
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setPlatformOpen(false)}
-              >
-                Done
+      {debugOpen && (
+        <div className="modal-backdrop" onClick={() => setDebugOpen(false)}>
+          <div
+            className="modal-card debug-modal-card"
+            role="dialog"
+            aria-label="Kiosk Debug Info"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+              <span style={{ fontWeight: 700, fontSize: 17 }}>Kiosk Debug Info</span>
+              <button type="button" className="btn btn-sm" onClick={() => setDebugOpen(false)}>
+                Close
               </button>
             </div>
-          </div>
-          <div className="platform-grid">
-            {platformTags.map((plat) => {
-              const isActive = selectedSet.has(plat.toLowerCase());
-              return (
-                <button
-                  key={plat}
-                  type="button"
-                  className={`pill pill-platform ${isActive ? "active" : ""}`}
-                  style={{ width: "100%", textAlign: "center" }}
-                  onClick={() => onToggleTag(plat)}
-                >
-                  {plat}
-                </button>
-              );
-            })}
+            <div className="debug-info-list">
+              <div className="debug-info-row">
+                <span className="debug-info-label">Last Server Sync</span>
+                <span className="debug-info-value">
+                  {formatTimestamp(lastSyncedAt, "Not yet synced (showing cache)")}
+                </span>
+              </div>
+              <div className="debug-info-row">
+                <span className="debug-info-label">Last DB Backup</span>
+                <span className="debug-info-value">
+                  {formatTimestamp(lastBackupAt, "No local backup found")}
+                </span>
+              </div>
+            </div>
+            <div className="debug-credit">
+              <div>Built by Evan Kaba &apos;27</div>
+              <div style={{ fontWeight: 600, fontSize: 12, marginTop: 2 }}>github:evk25</div>
+            </div>
           </div>
         </div>
       )}

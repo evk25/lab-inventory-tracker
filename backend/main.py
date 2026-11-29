@@ -27,7 +27,18 @@ from seed import seed_database
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 ATTACHMENTS_DIR = ROOT_DIR / "confidential" / "attachments"
+BACKUPS_DIR = ROOT_DIR / "backups"
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
+
+
+def get_last_backup_at() -> Optional[str]:
+    if not BACKUPS_DIR.is_dir():
+        return None
+    backups = list(BACKUPS_DIR.glob("inventory-*.db.gz"))
+    if not backups:
+        return None
+    newest = max(backups, key=lambda p: p.stat().st_mtime)
+    return datetime.fromtimestamp(newest.stat().st_mtime, tz=timezone.utc).isoformat()
 
 app = FastAPI(title="Lab Inventory Tracker API", version="0.2.0")
 
@@ -272,6 +283,7 @@ def bootstrap(view: str = Query(default="full")):
         "journal": journal,
         "frequency": frequency,
         "tag_schema": load_tag_schema(),
+        "last_backup_at": get_last_backup_at(),
     }
 
 

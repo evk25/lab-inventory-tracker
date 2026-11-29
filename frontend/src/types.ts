@@ -109,4 +109,5 @@ export interface BootstrapData {
   journal: JournalEntry[];
   frequency: ItemFrequency[];
   tag_schema: TagSchema;
+  last_backup_at?: string | null;
 }
