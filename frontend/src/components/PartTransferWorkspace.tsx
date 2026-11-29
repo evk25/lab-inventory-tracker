@@ -20,6 +20,7 @@ import type {
   StorageUnit,
 } from "../types";
 import { TagFilterBar } from "./TagFilterBar";
+import labLogoUrl from "../assets/lab-logo.svg";
 
 const ShelfPhotoModal = lazy(() =>
   import("./ShelfPhotoModal").then((m) => ({ default: m.ShelfPhotoModal }))
@@ -172,6 +173,7 @@ interface KioskProjectCardProps {
   isDropTarget: boolean;
   isFlashing: boolean;
   onProjectClick: (proj: ProjectBucket) => void;
+  onProjectModify: (proj: ProjectBucket) => void;
   onProjectDragEnter: (projId: string) => void;
   onProjectDragOver: (e: React.DragEvent<HTMLDivElement>, projId: string) => void;
   onProjectDragLeave: (e: React.DragEvent<HTMLDivElement>) => void;
@@ -184,6 +186,7 @@ const KioskProjectCard = memo(function KioskProjectCard({
   isDropTarget,
   isFlashing,
   onProjectClick,
+  onProjectModify,
   onProjectDragEnter,
   onProjectDragOver,
   onProjectDragLeave,
@@ -223,7 +226,7 @@ const KioskProjectCard = memo(function KioskProjectCard({
             </span>
           )}
         </span>
-        {hasSelectedItem && (
+        {hasSelectedItem ? (
           <span
             style={{
               color: proj.color,
@@ -234,6 +237,18 @@ const KioskProjectCard = memo(function KioskProjectCard({
           >
             Select
           </span>
+        ) : (
+          <button
+            type="button"
+            className="kiosk-bucket-modify-btn"
+            style={{ color: proj.color }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onProjectModify(proj);
+            }}
+          >
+            Modify
+          </button>
         )}
       </div>
     </div>
@@ -808,6 +823,16 @@ export function PartTransferWorkspace({
     [itemMap, onAllocate, sourceLabel, triggerBucketFlash]
   );
 
+  const handleKioskProjectModify = useCallback(
+    (proj: ProjectBucket) => {
+      setCheckInProjId(proj.id);
+      setCheckInSelectedItemId(null);
+      setCheckInSelectedQty(1);
+      setKioskTab("checkin");
+    },
+    [setKioskTab]
+  );
+
   const handleProjectDragEnter = useCallback((projId: string) => {
     setMouseDropTarget(projId);
   }, []);
@@ -931,6 +956,13 @@ export function PartTransferWorkspace({
               className="kiosk-search-row"
               style={isKiosk ? { padding: "6px 8px", borderBottom: "1px solid var(--border)" } : undefined}
             >
+              {isKiosk && (
+                <img
+                  src={labLogoUrl}
+                  alt="Lab Logo"
+                  className="kiosk-home-logo"
+                />
+              )}
               <input
                 ref={searchRef}
                 className="input"
@@ -1194,6 +1226,7 @@ export function PartTransferWorkspace({
                         isDropTarget={mouseDropTarget === proj.id}
                         isFlashing={flashedBucketId === proj.id}
                         onProjectClick={handleKioskProjectClick}
+                        onProjectModify={handleKioskProjectModify}
                         onProjectDragEnter={handleProjectDragEnter}
                         onProjectDragOver={handleProjectDragOver}
                         onProjectDragLeave={handleProjectDragLeave}
@@ -1312,39 +1345,41 @@ export function PartTransferWorkspace({
 
       {isKiosk && kioskTab === "checkin" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 0, padding: 0, flex: 1, minHeight: 0 }}>
-          <div className="kiosk-checkin-select-row">
-            <label htmlFor="kiosk-checkin-bucket" className="kiosk-checkin-label">
-              Select Project:
-            </label>
-            <select
-              id="kiosk-checkin-bucket"
-              className="input kiosk-checkin-select"
+          <div className="kiosk-checkin-header">
+            <div
+              className="kiosk-checkin-project-display"
               style={
                 activeCheckInProj
                   ? {
-                      borderColor: activeCheckInProj.color,
-                      borderLeftWidth: 6,
+                      backgroundColor: hexToRgba(activeCheckInProj.color, 0.25),
+                      borderLeft: `6px solid ${activeCheckInProj.color}`,
                     }
                   : undefined
               }
-              value={activeCheckInProj?.id ?? ""}
-              onChange={(e) => {
-                setCheckInProjId(e.target.value);
+            >
+              <span className="kiosk-checkin-project-name">
+                {activeCheckInProj?.name ?? "No Project Selected"}
+              </span>
+              {activeCheckInProj?.is_incomplete && (
+                <span
+                  className="badge badge-project"
+                  title="Quick-created on Kiosk — complete metadata on Wiki Portal"
+                >
+                  Incomplete
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="kiosk-nav-btn active kiosk-return-btn"
+              onClick={() => {
                 setCheckInSelectedItemId(null);
                 setCheckInSelectedQty(1);
+                setKioskTab("checkout");
               }}
             >
-              {data.projects.length === 0 ? (
-                <option value="">No projects available</option>
-              ) : (
-                data.projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                    {p.is_incomplete ? " (Incomplete)" : ""}
-                  </option>
-                ))
-              )}
-            </select>
+              Return to Inventory
+            </button>
           </div>
 
           <div className="pane" style={{ flex: 1, borderRadius: 0, border: "none" }}>

@@ -21,27 +21,6 @@ export function KioskView({
 
   return (
     <div className="kiosk-shell">
-      <div className="kiosk-topbar" role="tablist" aria-label="Kiosk Mode">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={kioskTab === "checkout"}
-          className={`kiosk-nav-btn ${kioskTab === "checkout" ? "active" : ""}`}
-          onClick={() => setKioskTab("checkout")}
-        >
-          Lab Inventory
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={kioskTab === "checkin"}
-          className={`kiosk-nav-btn ${kioskTab === "checkin" ? "active" : ""}`}
-          onClick={() => setKioskTab("checkin")}
-        >
-          Modify Project Items
-        </button>
-      </div>
-
       <PartTransferWorkspace
         variant="kiosk"
         sourceLabel="Kiosk"

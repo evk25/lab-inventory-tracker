@@ -209,32 +209,48 @@ select {
   line-height: 1.35;
 }
 
-.kiosk-checkin-select-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.kiosk-checkin-header {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
   background: var(--surface);
-  border: none;
-  border-bottom: 1px solid #cbd5e1;
-  border-radius: 0;
-  padding: 10px 12px;
+  border-bottom: 6px solid var(--primary);
+  flex-shrink: 0;
 }
 
-.kiosk-checkin-label {
-  font-size: 18px;
+.kiosk-checkin-project-display {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  min-width: 0;
+  padding: 10px 14px;
+  background: var(--surface);
+  color: #0f172a;
+}
+
+.kiosk-checkin-project-name {
+  font-size: 20px;
   font-weight: 700;
-  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.kiosk-checkin-select {
-  flex: 1;
-  min-height: 44px;
-  font-size: 16px;
-  font-weight: 600;
-  background: var(--surface);
-  color: var(--text);
-  border: 2px solid var(--border);
+.kiosk-return-btn {
+  border-right: none;
+}
+
+.kiosk-bucket-modify-btn {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  padding: 8px 6px;
+  margin: -8px -6px;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .pane-header.kiosk-contents-header {
@@ -256,6 +272,13 @@ select {
   display: flex;
   gap: 8px;
   align-items: center;
+}
+
+.kiosk-home-logo {
+  height: 38px;
+  width: auto;
+  flex-shrink: 0;
+  display: block;
 }
 
 .pill-row {
