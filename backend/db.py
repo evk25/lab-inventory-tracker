@@ -1,12 +1,36 @@
 import json
+import os
 import re
 import sqlite3
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
+ROOT_DIR = BASE_DIR.parent
+SYSTEM_DATA_DIR = Path("/var/lib/lab-inventory-tracker")
+
+
+def _resolve_data_dir() -> Path:
+    override = os.environ.get("LAB_INVENTORY_DATA_DIR", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    if SYSTEM_DATA_DIR.is_dir() and os.access(SYSTEM_DATA_DIR, os.W_OK):
+        return SYSTEM_DATA_DIR
+    return BASE_DIR / "data"
+
+
+def _resolve_backups_dir(data_dir: Path) -> Path:
+    override = os.environ.get("LAB_INVENTORY_BACKUPS_DIR", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    if data_dir == SYSTEM_DATA_DIR or os.environ.get("LAB_INVENTORY_DATA_DIR", "").strip():
+        return data_dir / "backups"
+    return ROOT_DIR / "backups"
+
+
+DATA_DIR = _resolve_data_dir()
 UPLOADS_DIR = DATA_DIR / "uploads"
 THUMBS_DIR = DATA_DIR / "thumbs"
+BACKUPS_DIR = _resolve_backups_dir(DATA_DIR)
 DB_PATH = DATA_DIR / "inventory.db"
 TAGS_SCHEMA_PATH = BASE_DIR / "tags_schema.json"
 

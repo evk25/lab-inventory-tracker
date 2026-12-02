@@ -31,11 +31,30 @@ import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_DB = REPO_ROOT / "backend" / "data" / "inventory.db"
-DEFAULT_DEST = REPO_ROOT / "backups"
+SYSTEM_DATA_DIR = Path("/var/lib/lab-inventory-tracker")
 DEFAULT_ENV_FILE = REPO_ROOT / "scripts" / "backup.env"
 BACKUP_PREFIX = "inventory-"
 BACKUP_SUFFIX = ".db.gz"
+
+
+def resolve_default_paths() -> tuple[Path, Path]:
+    """Match backend/db.py data/backups directory resolution."""
+    data_override = os.environ.get("LAB_INVENTORY_DATA_DIR", "").strip()
+    if data_override:
+        data_dir = Path(data_override).expanduser().resolve()
+        default_dest = data_dir / "backups"
+    elif SYSTEM_DATA_DIR.is_dir() and os.access(SYSTEM_DATA_DIR, os.W_OK):
+        data_dir = SYSTEM_DATA_DIR
+        default_dest = data_dir / "backups"
+    else:
+        data_dir = REPO_ROOT / "backend" / "data"
+        default_dest = REPO_ROOT / "backups"
+
+    backups_override = os.environ.get("LAB_INVENTORY_BACKUPS_DIR", "").strip()
+    if backups_override:
+        default_dest = Path(backups_override).expanduser().resolve()
+
+    return data_dir / "inventory.db", default_dest
 
 
 def log(msg: str) -> None:
@@ -111,14 +130,15 @@ def upload_remote(backup_file: Path, remote: str, rclone_bin: str, keep_days: in
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE)
-    parser.add_argument("--db", type=Path, default=None, help=f"default: {DEFAULT_DB}")
-    parser.add_argument("--dest", type=Path, default=None, help=f"default: {DEFAULT_DEST}")
+    parser.add_argument("--db", type=Path, default=None, help="path to inventory.db (defaults to LAB_INVENTORY_DATA_DIR or /var/lib/lab-inventory-tracker)")
+    parser.add_argument("--dest", type=Path, default=None, help="destination backups directory")
     parser.add_argument("--local-only", action="store_true", help="skip the remote upload even if one is configured")
     args = parser.parse_args()
 
     load_env_file(args.env_file)
-    db_path = (args.db or Path(os.environ.get("BACKUP_DB_PATH", DEFAULT_DB))).resolve()
-    dest = (args.dest or Path(os.environ.get("BACKUP_DIR", DEFAULT_DEST))).resolve()
+    default_db, default_dest = resolve_default_paths()
+    db_path = (args.db or Path(os.environ.get("BACKUP_DB_PATH") or default_db)).resolve()
+    dest = (args.dest or Path(os.environ.get("BACKUP_DIR") or default_dest)).resolve()
     keep_local = int(os.environ.get("BACKUP_KEEP_LOCAL", "20"))
     remote = os.environ.get("BACKUP_RCLONE_REMOTE", "").strip()
     rclone_bin = os.environ.get("BACKUP_RCLONE_BIN", "rclone")

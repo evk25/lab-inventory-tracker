@@ -10,7 +10,15 @@ export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 PYTHON="$REPO_ROOT/.venv/bin/python"
 [ -x "$PYTHON" ] || PYTHON="$(command -v python3)"
 
-LOG_DIR="$REPO_ROOT/backups"
+if [ -n "${LAB_INVENTORY_BACKUPS_DIR:-}" ]; then
+  LOG_DIR="$LAB_INVENTORY_BACKUPS_DIR"
+elif [ -n "${LAB_INVENTORY_DATA_DIR:-}" ]; then
+  LOG_DIR="$LAB_INVENTORY_DATA_DIR/backups"
+elif [ -d "/var/lib/lab-inventory-tracker" ] && [ -w "/var/lib/lab-inventory-tracker" ]; then
+  LOG_DIR="/var/lib/lab-inventory-tracker/backups"
+else
+  LOG_DIR="$REPO_ROOT/backups"
+fi
 mkdir -p "$LOG_DIR"
 chmod 700 "$LOG_DIR"
 LOG_FILE="$LOG_DIR/backup.log"

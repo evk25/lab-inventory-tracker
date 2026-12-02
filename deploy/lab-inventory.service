@@ -1,0 +1,23 @@
+[Unit]
+Description=Lab Inventory Tracker (FastAPI / Uvicorn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__APP_USER__
+Group=__APP_GROUP__
+WorkingDirectory=__REPO_ROOT__
+Environment="LAB_INVENTORY_DATA_DIR=/var/lib/lab-inventory-tracker"
+Environment="LAB_INVENTORY_BACKUPS_DIR=/var/lib/lab-inventory-tracker/backups"
+EnvironmentFile=-/etc/lab-inventory-tracker.env
+ExecStart=__REPO_ROOT__/.venv/bin/uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/lab-inventory-tracker
+
+[Install]
+WantedBy=multi-user.target

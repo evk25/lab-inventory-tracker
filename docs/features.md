@@ -35,12 +35,12 @@
 | **F-12** | LiPo Battery Cycle & Health Log | Track cell count, storage voltage, cycle count, and retirement status. | P2 | `Deferred` |
 | **F-13** | Datasheet & CAD Attachments | Attach pinouts, STEP/SLDPRT files, slicer profiles, and calibration notes directly to parts. | P2 | `Deferred` |
 | **F-14** | Hardware Caddy Bin Matrix Labeling | Label individual cells in a row/column grid overlay for multi-drawer organizers (e.g., Hardware Caddy). | P2 | `Deferred` |
-| **F-15** | Persistent `DATA_DIR` & Schema Migrations | Configurable external data directory (`/var/lib/lab-inventory`) and safe DB migrations so deployments never overwrite live data. | P1 | `Planned` |
-| **F-16** | Automated SQLite & Media Backups | Online SQLite `.backup` 5×/week to `backups/` + optional SharePoint upload via rclone ([backups.md](backups.md)). Uploaded shelf photo snapshots still to do. | P1 | `In Progress` |
+| **F-15** | Persistent `DATA_DIR` & Schema Migrations | Configurable external data directory (`LAB_INVENTORY_DATA_DIR`, auto-detects `/var/lib/lab-inventory-tracker`) + safe online DB migration in `deploy/install-prod.sh`. | P1 | `Implemented` |
+| **F-16** | Automated SQLite & Media Backups | Online SQLite `.backup` 5×/week to `backups/` (or `/var/lib/lab-inventory-tracker/backups`) + optional SharePoint upload via rclone ([backups.md](backups.md)). Uploaded shelf photo snapshots still to do. | P1 | `In Progress` |
 | **F-17** | Portable Snapshot Export | One-click CSV / JSON / Markdown export of Spare Inventory, Project Buckets, and Movement Journal from `/portal/`. | P2 | `Planned` |
-| **F-18** | SQLite WAL Mode | Enable `PRAGMA journal_mode=WAL;` so concurrent kiosk and wiki writes avoid lock contention. | P1 | `Planned` |
-| **F-19** | HTTPS Reverse Proxy & Outline `iframe` Headers | Serve behind Nginx/Caddy over HTTPS with `Content-Security-Policy: frame-ancestors` for Outline embedding and restricted CORS origins. | P1 | `Planned` |
-| **F-20** | Process Supervision / Containerization | Run `uvicorn` via `systemd` or Docker (`restart: always`) for 24/7 uptime across server reboots. | P1 | `Planned` |
+| **F-18** | SQLite WAL Mode | Enabled `PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;` in `backend/db.py`. | P1 | `Implemented` |
+| **F-19** | HTTPS Reverse Proxy & Outline `iframe` Headers | Serve behind Nginx/Caddy over HTTPS with `Content-Security-Policy: frame-ancestors` for Outline embedding and restricted CORS origins (`LAB_INVENTORY_CORS_ORIGINS` ready). | P1 | `In Progress` |
+| **F-20** | Process Supervision / Containerization | Hardened `deploy/lab-inventory.service` systemd unit + `deploy/install-prod.sh` installer (`restart: always`, `ProtectSystem=strict`). | P1 | `Implemented` |
 | **F-21** | `production` Branch CI/CD Pipeline | Automated GitHub Actions workflow on `production` to build `frontend/dist`, deploy to the school cluster, and restart the service without touching `DATA_DIR`. | P1 | `Planned` |
 
 ---

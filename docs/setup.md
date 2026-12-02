@@ -68,15 +68,15 @@ flowchart LR
 ```bash
 git clone git@github.com:evk25/lab-inventory-tracker.git
 cd lab-inventory-tracker
-git checkout main
+git checkout prod   # use `prod` on the lab server, `main` on dev machines
 ```
 
 Branches:
 
 | Branch | Contents |
 | --- | --- |
-| `main` | Production: Kiosk (`/kiosk/`), Portal (`/portal/`), backups |
-| `phone` | `main` plus the mobile `/phone/` interface (WIP). See `docs/phone-interface.md` on that branch |
+| `prod` | Stable release branch deployed on the dedicated lab server |
+| `main` | Active development: Kiosk (`/kiosk/`), Portal (`/portal/`), backups, deployment scripts |
 | `wiki` | Mock Outline wiki stack with Discord login, for testing the Portal embed (WIP). See `mock-wiki/README.md` on that branch |
 
 ---
@@ -163,39 +163,39 @@ Check it works from another machine on the LAN:
 
 Press `Ctrl+C` to stop the test server, then make it permanent:
 
-### 6.3 Run as a permanent service (starts on boot, restarts on crash)
+### 6.3 Production install (`/var/lib/lab-inventory-tracker` + systemd service)
 
-**Option A: systemd system service (recommended, needs sudo once).**
+For the dedicated lab server, move live data outside the git repo into **`/var/lib/lab-inventory-tracker/`** and run `uvicorn` as a hardened `systemd` service (`Restart=always`, starts on boot).
 
-Create `/etc/systemd/system/lab-inventory.service`. Replace `evan` and the paths with your user and checkout location:
-
-```ini
-[Unit]
-Description=Lab Inventory Tracker (FastAPI/uvicorn)
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-User=evan
-WorkingDirectory=/home/evan/projects/lab-inventory-tracker
-ExecStart=/home/evan/projects/lab-inventory-tracker/.venv/bin/uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-```
+The included installer script does all of this in one step (idempotent — safe to re-run, and **never** overwrites an existing production DB):
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now lab-inventory
-systemctl status lab-inventory        # should say "active (running)"
-journalctl -u lab-inventory -f        # live logs
-sudo systemctl restart lab-inventory  # after backend (Python) changes
+sudo deploy/install-prod.sh
 ```
 
-**Option B: no sudo (cron `@reboot`).** This starts the server at boot, but it won't restart if the process crashes.
+What `deploy/install-prod.sh` does:
+1. Creates `/var/lib/lab-inventory-tracker/{uploads,thumbs,backups,attachments}` owned by your user.
+2. Safely snapshots `backend/data/inventory.db` into `/var/lib/lab-inventory-tracker/inventory.db` using SQLite's online backup API (if the target DB doesn't exist yet).
+3. Copies `confidential/attachments/`, `backend/data/uploads/`, and any existing `backups/inventory-*.db.gz` into `/var/lib/lab-inventory-tracker/`.
+4. Stops any manual `uvicorn` process, installs `/etc/systemd/system/lab-inventory.service` from [`deploy/lab-inventory.service`](../deploy/lab-inventory.service), enables & starts it, and checks `/api/health`.
 
+Verify it's using `/var/lib/lab-inventory-tracker`:
+```bash
+curl -s http://127.0.0.1:8000/api/health
+# "db_path": "/var/lib/lab-inventory-tracker/inventory.db"
+# "backups_dir": "/var/lib/lab-inventory-tracker/backups"
+```
+
+Useful service commands:
+```bash
+systemctl status lab-inventory        # check status
+journalctl -u lab-inventory -f        # live logs
+sudo systemctl restart lab-inventory  # restart after backend changes
+```
+
+*(Optional)* For custom overrides (such as restricting CORS origins), copy [`deploy/env.example`](../deploy/env.example) to `/etc/lab-inventory-tracker.env` and restart the service.
+
+*(No-sudo fallback)* If you ever run on a host without `sudo`, the server automatically falls back to `backend/data/` and you can start it on boot via cron `@reboot`:
 ```bash
 mkdir -p ~/logs
 ( crontab -l 2>/dev/null; echo "@reboot cd $PWD && $PWD/.venv/bin/uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000 >> $HOME/logs/lab-inventory.log 2>&1" ) | crontab -
@@ -257,19 +257,66 @@ SharePoint, one time:
 
 ---
 
-## 10. Updating to a new version
+## 10. Updating a deployed server (`prod` branch)
+
+Live data lives in `/var/lib/lab-inventory-tracker/`, completely outside the git checkout, so pulling updates never touches the database, uploaded photos, or backups.
+
+### Step A — On your dev machine: promote `main` → `prod`
+
+When changes on `main` are tested and ready for the lab server:
+
+```bash
+git checkout main
+git pull origin main
+git checkout prod              # or `git checkout -b prod` the very first time
+git merge --ff-only main
+git push origin prod
+git checkout main              # switch back to main for ongoing dev
+```
+
+### Step B — On the lab server: run the updater
+
+Run as your normal user (it calls `sudo` only for `systemctl restart`):
 
 ```bash
 cd ~/projects/lab-inventory-tracker
-scripts/run_backup.sh --local-only           # 1. safety backup first
-git pull                                     # 2. get the new code
-.venv/bin/pip install -r backend/requirements.txt   # 3. only if requirements changed
-npm --prefix frontend ci                     # 4. only if package-lock.json changed
-npm --prefix frontend run build              # 5. rebuild the UI
-sudo systemctl restart lab-inventory         # 6. only needed if backend/ changed
+deploy/update-prod.sh
 ```
 
-New DB columns and tables are created automatically on startup (`init_db()`). You never need to reseed.
+What [`deploy/update-prod.sh`](../deploy/update-prod.sh) does automatically:
+1. Takes a pre-update local backup of `/var/lib/lab-inventory-tracker/inventory.db` into `/var/lib/lab-inventory-tracker/backups/`.
+2. Pulls the latest `prod` branch (`git pull --ff-only`).
+3. Runs `.venv/bin/pip install -r backend/requirements.txt` if Python dependencies changed.
+4. Runs `npm --prefix frontend ci` if `package-lock.json` changed, and rebuilds `frontend/dist/` if `frontend/` changed.
+5. Restarts `lab-inventory.service` and verifies `http://127.0.0.1:8000/api/health`.
+
+New DB columns and tables are added automatically on startup (`init_db()`). You never need to reseed. After the script finishes, reload the Kiosk tablet to pick up any UI changes.
+
+*(Manual equivalent if you prefer running each step yourself):*
+```bash
+cd ~/projects/lab-inventory-tracker
+scripts/run_backup.sh --local-only
+git pull --ff-only origin prod
+.venv/bin/pip install -r backend/requirements.txt   # only if requirements changed
+npm --prefix frontend ci                            # only if package-lock.json changed
+npm --prefix frontend run build                     # if frontend/ changed
+sudo systemctl restart lab-inventory.service
+curl -fsS http://127.0.0.1:8000/api/health
+```
+
+### Rolling back an update
+
+If an update ever misbehaves on the lab server:
+
+```bash
+cd ~/projects/lab-inventory-tracker
+git log --oneline -n 5                   # find the previous good commit
+git checkout <previous-commit-sha>
+npm --prefix frontend run build
+sudo systemctl restart lab-inventory.service
+```
+
+If you also need to restore the pre-update DB snapshot, see [backups.md](backups.md#restoring-a-backup) (using `/var/lib/lab-inventory-tracker/inventory.db` and `/var/lib/lab-inventory-tracker/backups/`).
 
 ---
 
@@ -277,10 +324,13 @@ New DB columns and tables are created automatically on startup (`init_db()`). Yo
 
 | Setting | Where | Default |
 | --- | --- | --- |
-| Port / bind address | `--host` / `--port` in the uvicorn command or service file | `0.0.0.0:8000` |
-| Database path | `backend/db.py` → `DB_PATH` | `backend/data/inventory.db` (SQLite WAL mode) |
+| Port / bind address | `--host` / `--port` in `deploy/lab-inventory.service` | `0.0.0.0:8000` |
+| Data directory | `LAB_INVENTORY_DATA_DIR` (auto-detects `/var/lib/lab-inventory-tracker`) | `/var/lib/lab-inventory-tracker` (prod) or `backend/data/` (dev) |
+| Database path | `$LAB_INVENTORY_DATA_DIR/inventory.db` | SQLite WAL mode |
+| Backups directory | `LAB_INVENTORY_BACKUPS_DIR` | `/var/lib/lab-inventory-tracker/backups/` (prod) or `backups/` (dev) |
+| Shelf photos | `LAB_INVENTORY_ATTACHMENTS_DIR` | `$LAB_INVENTORY_DATA_DIR/attachments/` or `confidential/attachments/` |
+| CORS origins | `LAB_INVENTORY_CORS_ORIGINS` (in `/etc/lab-inventory-tracker.env`) | `*` |
 | Initial import file | `backend/seed.py` → `CONFIDENTIAL_MD` | `confidential/spare-parts-inventory.md` |
-| Shelf photos | `backend/main.py` → `ATTACHMENTS_DIR` | `confidential/attachments/` |
 | Tag groups & platforms | `backend/tags_schema.json` | Subsystem / Platform / Attributes |
 | Backup retention, SharePoint target | `scripts/backup.env` | 20 local backups; remote off; 180 days remote |
 | Backup schedule | `scripts/install_backup_cron.sh "<cron expr>"` | `0 7 * * 2-6` (server time, UTC) |

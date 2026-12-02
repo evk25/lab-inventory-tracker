@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import random
 import uuid
 from datetime import date, datetime, timezone
@@ -15,6 +16,9 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel
 
 from db import (
+    BACKUPS_DIR,
+    DATA_DIR,
+    DB_PATH,
     THUMBS_DIR,
     UPLOADS_DIR,
     get_conn,
@@ -26,9 +30,23 @@ from db import (
 from seed import seed_database
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-ATTACHMENTS_DIR = ROOT_DIR / "confidential" / "attachments"
-BACKUPS_DIR = ROOT_DIR / "backups"
+
+
+def _resolve_attachments_dir() -> Path:
+    override = os.environ.get("LAB_INVENTORY_ATTACHMENTS_DIR", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    ext = DATA_DIR / "attachments"
+    if ext.is_dir():
+        return ext
+    return ROOT_DIR / "confidential" / "attachments"
+
+
+ATTACHMENTS_DIR = _resolve_attachments_dir()
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
+
+_raw_cors = os.environ.get("LAB_INVENTORY_CORS_ORIGINS", "*").strip()
+CORS_ORIGINS = [o.strip() for o in _raw_cors.split(",") if o.strip()] if _raw_cors != "*" else ["*"]
 
 
 def get_last_backup_at() -> Optional[str]:
@@ -40,12 +58,13 @@ def get_last_backup_at() -> Optional[str]:
     newest = max(backups, key=lambda p: p.stat().st_mtime)
     return datetime.fromtimestamp(newest.stat().st_mtime, tz=timezone.utc).isoformat()
 
+
 app = FastAPI(title="Lab Inventory Tracker API", version="0.2.0")
 
 app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -216,6 +235,18 @@ def record_item_usage(conn, item_id: str, units: int) -> None:
              last_used_at = excluded.last_used_at""",
         (item_id, max(units, 1), now_str),
     )
+
+
+@app.get("/api/health")
+def health():
+    return {
+        "status": "ok",
+        "data_dir": str(DATA_DIR),
+        "db_path": str(DB_PATH),
+        "backups_dir": str(BACKUPS_DIR),
+        "attachments_dir": str(ATTACHMENTS_DIR),
+        "last_backup_at": get_last_backup_at(),
+    }
 
 
 @app.get("/api/tags/schema")
